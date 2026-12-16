@@ -1,0 +1,29 @@
+# Brains - example configuration.
+# Copy to brains.conf, fill in, keep at 0600 permissions, then
+# run: ./brains --config brains.conf
+# Every value here can also be set from the environment as
+# BRAINS_<KEY> in capitals (BRAINS_AXONURL, BRAINS_APIKEY,
+# BRAINS_USERID, BRAINS_REPLYTEXT); the environment wins over
+# the file. Placeholder values only - never commit a filled-in
+# file: apikey and userid are credentials.
+
+# Axon WebSocket endpoint this clone joins. ws:// for a local
+# Axon, wss:// in production.
+axonurl=ws://127.0.0.1:8079
+
+# The maintainer Api-Token (identifies the app/maintainer,
+# sent in the hello package and as the Api-Token header on
+# this clone's own API calls in later steps).
+apikey=
+
+# This clone's own userid login token (identifies the clone
+# within the maintainer's app, sent in the hello package).
+# It is a long token issued by the Yvonta API for the clone's
+# user row - not the numeric user id.
+userid=
+
+# Step 1 only: the canned reply. With no AI built yet, the
+# clone answers a final text from a human with exactly this
+# sentence, followed by endstream. Later steps replace this
+# with real replies; the key then goes away.
+replytext=Hello, I am a clone. I cannot really talk yet - my brain is still being built.
