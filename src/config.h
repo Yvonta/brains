@@ -38,6 +38,34 @@ typedef struct {
     char memoryuser[128];   /* step 3: database user for the memory database */
     char memorypassword[256]; /* step 3: that user's password; never logged */
     char memorykey[128];    /* step 3: the memory encryption key, 64 hex chars; never logged */
+    char embedmodel[128];   /* v2 layer 3: the embedding model on Cortex (design v2 section 5.2) */
+    int recallcandidates;   /* v2 layer 3: the bounded candidate set of hybrid retrieval (section 5.3) */
+    int recalltop;          /* v2 layer 3: how many recalled memories enter the prompt (section 4.4) */
+    int weightvector;       /* v2 layer 3: the hybrid score's weights, integer percents (section 5.3) */
+    int weightemotion;
+    int weightkeyword;
+    int weightimportance;
+    int weightrecency;
+    char thinkmodel[128];   /* v2 layer 4: the model that thinks; empty = the llmmodel (decision 6) */
+    int thinktickseconds;   /* v2 layer 4: the think loop's tick (design v2 section 2.6) */
+    int thinkidleseconds;   /* v2 layer 4: at most one idle thought per this many seconds (decision 2's timescale) */
+    int thinkbudgetperhour; /* v2 layer 4: hard cap on idle-thinking LLM tokens per hour (section 9.2) */
+    int thinkmaxperconversation; /* v2 layer 4: cap on think LLM tokens per conversation (section 9.2) */
+    int thinkmaxtokens;     /* v2 layer 4: per-thought output cap (section 9.2) */
+    int consolidationbudgetpernight; /* v2 layer 4: the nightly cap - the droom's budget in this layer (section 9.2) */
+    int thinkdroomstart;    /* v2 layer 4: the droom window opens this many minutes after midnight, local */
+    int thinkdroomminutes;  /* v2 layer 4: and stays open this many minutes */
+    char biographypath[512];/* v2 layer 8: directory a biography export document is written to when the clone himself writes one out (decision 12); empty = exports are kept in the sources store only */
+    char cloneautonomy[32]; /* step 4: the autonomy level of design section 6.4 (responsive / social / silent) - a world rule (worlds.rules cloneautonomy) that no channel carries to Brains yet (decision 53), so the rules snapshot is filled from this key until one does */
+    int chatterbudgetperhour; /* step 4: hard cap on clone-to-clone chatter turns per hour (design section 6.3's small hourly budget) */
+    int chattermaxexchange;   /* step 4: the exchange bound - at most this many turns with one clone, then the cooldown (section 6.3) */
+    int chattercooldownseconds; /* step 4: the cooldown after an exchange or the budget is spent (section 6.3) */
+    int turntimeoutseconds;   /* step 4: the world-rule turn timeout of section 6.1; 0 = no rule served, no timeout */
+    int sleepstart;         /* step 5: the resident night opens this many minutes after midnight, local (the wake/sleep numbers are decision 19's open question - config until decided) */
+    int sleepminutes;       /* step 5: the night's length; the droom window is expected to fall inside it */
+    int winddownminutes;    /* step 5: the evening wind-down before the night (return home, autonomy silent) */
+    int dozeafterseconds;   /* step 5: an empty world standing this long puts a resident clone to dozing */
+    int drivewishlevel;     /* step 5: a drive at or over this level raises a wish candidate (design v2 section 2.4) */
 } CONFIG;
 
 /* Reads the file at path (may be NULL or missing), then the

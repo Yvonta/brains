@@ -241,7 +241,14 @@ def main():
                    f"memorykey={fixtures['memorykey']}"]
         llmconf = [f"cortexbaseurl={MOCK_URL}", f"cortexapikey={MOCK_KEY}",
                    "llmmodel=gemma2:2b",
-                   "persona=Je bent Kloon Karel, een vriendelijke kloon."]
+                   "persona=Je bent Kloon Karel, een vriendelijke kloon.",
+                   # V2 layer 4's think loop is configured off in
+                   # this suite - a budget of 0 is the design's own
+                   # hard off - so its calls never disturb this
+                   # layer's exact counts. The think suite tests
+                   # the loop with real budgets.
+                   "thinkbudgetperhour=0", "thinkmaxperconversation=0",
+                   "consolidationbudgetpernight=0"]
 
         def brains_conf(entry, extra):
             return [f"axonurl={AXON_URL}", f"apikey={entry['apikey']}",

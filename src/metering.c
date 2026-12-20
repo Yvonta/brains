@@ -45,7 +45,7 @@ static void METERING_SWEEP(METERING *v)
     }
     BOOL duplicate = FALSE;
     char message[256];
-    if(!YVONTAAPI_USAGEREPORT(v->api, row.requestid, row.route, row.units,
+    if(!YVONTAAPI_USAGEREPORT(v->api, row.requestid, row.stage, row.route, row.units,
                               v->cloneid, &duplicate, message, (int)sizeof(message)))
     {
       double backoff;
@@ -189,15 +189,16 @@ void METERING_DESTROY(METERING *v)
   free(v);
 }
 
-BOOL METERING_REPORT(METERING *v, MEMORY *memory, const char *route, long long units,
+BOOL METERING_REPORT(METERING *v, MEMORY *memory, const char *stage, const char *prefix,
+                     const char *route, long long units,
                      char *requestidout, int requestidoutsize)
 {
-  if(!v || !memory || !route || units <= 0)
+  if(!v || !memory || !stage || !route || units <= 0)
   {
     return FALSE;
   }
   char requestid[65];
-  METERING_NEWREQUESTID("llm", v->cloneid, requestid, (int)sizeof(requestid));
+  METERING_NEWREQUESTID(prefix, v->cloneid, requestid, (int)sizeof(requestid));
 
   /* reportedat in local time, the stamp the API checks its
      24-hour window against - the same convention as the
@@ -208,7 +209,7 @@ BOOL METERING_REPORT(METERING *v, MEMORY *memory, const char *route, long long u
   localtime_r(&now, &tminfo);
   strftime(reportedat, sizeof(reportedat), "%Y-%m-%d %H:%M:%S", &tminfo);
 
-  if(!MEMORY_OUTBOXADD(memory, requestid, route, units, reportedat))
+  if(!MEMORY_OUTBOXADD(memory, requestid, stage, route, units, reportedat))
   {
     E("metering: could not persist usage report %s in the outbox", requestid);
     return FALSE;

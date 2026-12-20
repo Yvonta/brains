@@ -21,10 +21,14 @@
  * metering - LLM usage metering (step 3, design section
  * 11.3): units, request ids, and the local outbox.
  *
- * Brains reports LLM usage only (stage = llm, route =
- * cortex): one report per delivered reply, units = Ollama's
- * prompt + eval token counts, no prompt, transcript or any
- * other content. A report is persisted in the memory
+ * Brains reports two stages of its own usage, both with
+ * route = cortex: stage llm (one report per delivered
+ * reply, units = Ollama's prompt + eval token counts) and,
+ * since v2 layer 3, stage embedding (one report per
+ * embedding call, units = Ollama's embed prompt_eval_count;
+ * Dirk's decision 5 gives embeddings their own stage and
+ * price). No prompt, transcript or any other content ever
+ * travels in a report. A report is persisted in the memory
  * database's outbox table BEFORE it is sent; the sender
  * thread below retries with backoff until the API
  * acknowledges it, then deletes the row. An API outage
@@ -72,13 +76,16 @@ void METERING_DESTROY(METERING *v);
 void METERING_NEWREQUESTID(const char *prefix, long long cloneid,
                            char *out, int outsize);
 
-/* Enqueue one delivered reply's usage report (persisted in
- * the outbox before any send attempt) and wake the sender.
- * The write goes through the caller's own MEMORY handle -
- * one handle, one thread; the sender thread only reads and
- * deletes through its handle. The generated requestid is
- * returned in requestidout so the caller can log it. */
-BOOL METERING_REPORT(METERING *v, MEMORY *memory, const char *route, long long units,
+/* Enqueue one usage report under the given stage (persisted
+ * in the outbox before any send attempt) and wake the
+ * sender. The write goes through the caller's own MEMORY
+ * handle - one handle, one thread; the sender thread only
+ * reads and deletes through its handle. The requestid is
+ * built from the given prefix (the stage's short form:
+ * "llm" for a reply, "emb" for an embedding) and returned
+ * in requestidout so the caller can log it. */
+BOOL METERING_REPORT(METERING *v, MEMORY *memory, const char *stage, const char *prefix,
+                     const char *route, long long units,
                      char *requestidout, int requestidoutsize);
 
 /* The cached balance: TRUE and the value when a check has

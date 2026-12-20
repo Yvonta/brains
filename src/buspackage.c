@@ -164,6 +164,13 @@ BOOL BUSPACKAGE_VALIDATE(BUSPACKAGE *bp)
     case BUSPACKAGEMT_PRESENCE:
     case BUSPACKAGEMT_SPEAKING:
     case BUSPACKAGEMT_STATE:
+    case BUSPACKAGEMT_RECORDING:
+      /* Step 4: the recording indicator (design section
+         12.3) is a JSON control package like the others.
+         The built Axon never sends one server -> client -
+         it accepts a client's and ignores it - but the
+         receiving path validates the shape so the day a
+         relay exists, the package is already legal here. */
       if(!BUSPACKAGE_JSONOK(bp))
       {
         return FALSE;
@@ -178,8 +185,8 @@ BOOL BUSPACKAGE_VALIDATE(BUSPACKAGE *bp)
       break;
 
     default:
-      /* HELLO, BYE, PING and RECORDING never legitimately
-         arrive from a server; unknown types neither. */
+      /* HELLO, BYE and PING never legitimately arrive
+         from a server; unknown types neither. */
       return FALSE;
   }
 

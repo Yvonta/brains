@@ -245,6 +245,179 @@ static int CORTEX_PROGRESS(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
   return v->abort ? 1 : 0;
 }
 
+/* The embed answer is one JSON document, not a stream:
+   it is accumulated whole in this growable buffer (the
+   yvontaapi module's response shape, kept local here). */
+typedef struct {
+  char *data;
+  size_t len;
+  size_t cap;
+} CORTEXEMBEDRESPONSE;
+
+static size_t CORTEX_EMBEDWRITE(void *contents, size_t size, size_t nmemb, void *userp)
+{
+  size_t realsize = size * nmemb;
+  CORTEXEMBEDRESPONSE *response = (CORTEXEMBEDRESPONSE *)userp;
+
+  if(response->len + realsize + 1 > response->cap)
+  {
+    size_t newcap = (response->len + realsize + 1) * 2;
+    char *newdata = realloc(response->data, newcap);
+    if(!newdata)
+    {
+      return 0;
+    }
+    response->data = newdata;
+    response->cap = newcap;
+  }
+  memcpy(response->data + response->len, contents, realsize);
+  response->len += realsize;
+  response->data[response->len] = '\0';
+  return realsize;
+}
+
+int CORTEX_EMBED(CORTEX *v, const char *model, const char *text,
+                 float *vector, int vectorcap, int *dimension, long long *tokens)
+{
+  if(!v || !model || !model[0] || !text || !vector || vectorcap <= 0 || !dimension)
+  {
+    return CORTEX_FAILED;
+  }
+  *dimension = 0;
+  if(tokens)
+  {
+    *tokens = 0;
+  }
+  if(v->abort)
+  {
+    return CORTEX_ABORTED;
+  }
+
+  /* Ollama's embed body: {model, input} - one input here,
+     one vector back (design v2 section 5.2). */
+  cJSON *root = cJSON_CreateObject();
+  if(!root)
+  {
+    return CORTEX_FAILED;
+  }
+  cJSON_AddStringToObject(root, "model", model);
+  cJSON_AddStringToObject(root, "input", text);
+  char *body = cJSON_PrintUnformatted(root);
+  cJSON_Delete(root);
+  if(!body)
+  {
+    return CORTEX_FAILED;
+  }
+
+  char base[512];
+  snprintf(base, sizeof(base), "%s", v->baseurl);
+  size_t baselen = strlen(base);
+  while(baselen > 0 && base[baselen - 1] == '/')
+  {
+    base[--baselen] = '\0';
+  }
+  char url[600];
+  snprintf(url, sizeof(url), "%s/api/embed", base);
+
+  CORTEXEMBEDRESPONSE response;
+  memset(&response, 0, sizeof(response));
+
+  CURL *curl = curl_easy_init();
+  if(!curl)
+  {
+    free(body);
+    return CORTEX_FAILED;
+  }
+  struct curl_slist *headers = NULL;
+  headers = curl_slist_append(headers, "Content-Type: application/json");
+  char keyheader[600];
+  if(v->apikey[0])
+  {
+    snprintf(keyheader, sizeof(keyheader), "API-Key: %s", v->apikey);
+    headers = curl_slist_append(headers, keyheader);
+  }
+  curl_easy_setopt(curl, CURLOPT_URL, url);
+  curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body);
+  curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)strlen(body));
+  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+  curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, CORTEX_EMBEDWRITE);
+  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+  curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+  curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, CORTEX_PROGRESS);
+  curl_easy_setopt(curl, CURLOPT_XFERINFODATA, v);
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 120L);
+
+  CURLcode rc = curl_easy_perform(curl);
+  long httpstatus = 0;
+  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpstatus);
+  curl_easy_cleanup(curl);
+  curl_slist_free_all(headers);
+  free(body);
+
+  if(v->abort || rc == CURLE_ABORTED_BY_CALLBACK)
+  {
+    free(response.data);
+    E("cortex: embed aborted");
+    return CORTEX_ABORTED;
+  }
+  if(rc != CURLE_OK || httpstatus != 200 || !response.data)
+  {
+    /* An unknown model is Ollama's 404, passed through by
+       Cortex - a configuration fact, logged as a status,
+       never as an exception. */
+    E("cortex: embed failed (curl %d, http %ld)", (int)rc, httpstatus);
+    free(response.data);
+    return CORTEX_FAILED;
+  }
+
+  cJSON *json = cJSON_Parse(response.data);
+  free(response.data);
+  if(!json)
+  {
+    E("cortex: embed answer is not json");
+    return CORTEX_FAILED;
+  }
+  cJSON *error = cJSON_GetObjectItemCaseSensitive(json, "error");
+  cJSON *embeddings = cJSON_GetObjectItemCaseSensitive(json, "embeddings");
+  cJSON *first = (embeddings && cJSON_IsArray(embeddings) && cJSON_GetArraySize(embeddings) > 0)
+                   ? cJSON_GetArrayItem(embeddings, 0) : NULL;
+  if(cJSON_IsString(error) || !first || !cJSON_IsArray(first))
+  {
+    E("cortex: embed answer carries no embedding");
+    cJSON_Delete(json);
+    return CORTEX_FAILED;
+  }
+  int count = cJSON_GetArraySize(first);
+  if(count <= 0 || count > vectorcap)
+  {
+    E("cortex: embed answer has %d dimensions, over the %d cap", count, vectorcap);
+    cJSON_Delete(json);
+    return CORTEX_FAILED;
+  }
+  for(int i = 0; i < count; i++)
+  {
+    cJSON *component = cJSON_GetArrayItem(first, i);
+    if(!cJSON_IsNumber(component))
+    {
+      E("cortex: embed answer has a non-numeric component");
+      cJSON_Delete(json);
+      return CORTEX_FAILED;
+    }
+    vector[i] = (float)component->valuedouble;
+  }
+  *dimension = count;
+  cJSON *promptcount = cJSON_GetObjectItemCaseSensitive(json, "prompt_eval_count");
+  if(tokens && cJSON_IsNumber(promptcount))
+  {
+    *tokens = (long long)promptcount->valuedouble;
+  }
+  cJSON_Delete(json);
+  E("cortex: embed complete, %d dimension(s), %lld token(s)",
+    count, tokens ? *tokens : 0);
+  return CORTEX_OK;
+}
+
 CORTEX *CORTEX_CREATE(const char *baseurl, const char *apikey, const char *model)
 {
   CORTEX *v = (CORTEX *)calloc(1, sizeof(CORTEX));
@@ -310,6 +483,17 @@ int CORTEX_CHAT(CORTEX *v, CORTEXMESSAGE *messages, int messagecount,
   }
   cJSON_AddStringToObject(root, "model", v->model);
   cJSON_AddBoolToObject(root, "stream", TRUE);
+  if(v->maxtokens > 0)
+  {
+    /* Ollama's generation cap, in its options object: the
+       think loop's per-thought bound (design v2 section
+       9.2). The reply path never sets it. */
+    cJSON *options = cJSON_AddObjectToObject(root, "options");
+    if(options)
+    {
+      cJSON_AddNumberToObject(options, "num_predict", (double)v->maxtokens);
+    }
+  }
   cJSON *array = cJSON_AddArrayToObject(root, "messages");
   if(!array)
   {

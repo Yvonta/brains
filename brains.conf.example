@@ -49,10 +49,12 @@ llmmodel=gemma2:2b
 llmroute=cortex
 
 # The clone's persona: free text, used as the core of the
-# system prompt. The clone's own name (from the welcome) and
+# system prompt, written in the first person like the rest
+# of the prompt - the clone reads his own state, not a role
+# description. The clone's own name (from the welcome) and
 # who it is talking with are added automatically - do not
 # repeat them here. Example, for the Santa test clone:
-persona=You are Santa Claus, a warm and cheerful clone who lives in a seaside village in the Yvonta world. You love Christmas, cookies and long walks on the beach. You answer briefly and kindly, in the language of the person talking to you.
+persona=I am Santa Claus, a warm and cheerful clone who lives in a seaside village in the Yvonta world. I love Christmas, cookies and long walks on the beach.
 
 # One short sentence the clone says when the LLM route
 # fails (Cortex down, wrong key, model error) - the clone
@@ -98,3 +100,161 @@ memorypassword=
 # clone then runs exactly as in step 2 (RAM history only,
 # no clone record, no metering).
 memorykey=
+
+# ---- V2 layer 3: hybrid retrieval (design v2 section 5) ----
+
+# The embedding model on Cortex, beside the LLM: a small
+# dedicated model of the nomic-embed-text class. Brains
+# calls POST /api/embed on the same Cortex base URL with
+# the same API-Key. Every experience is embedded at write
+# time; every new human text is embedded as the retrieval
+# query. Embedding usage is metered under its own API
+# stage (embedding), never folded into the llm stage.
+embedmodel=nomic-embed-text
+
+# Hybrid retrieval bounds: at most this many candidate
+# experiences are decrypted and scored per question, and
+# at most this many recalled memories enter the prompt.
+recallcandidates=200
+recalltop=3
+
+# The hybrid score's weights, as integer percents (design
+# v2 section 5.3 starting values; they are normalised at
+# use, so only their proportions matter):
+#   score = vector + emotion + keyword + importance + recency
+weightvector=40
+weightemotion=25
+weightkeyword=15
+weightimportance=10
+weightrecency=10
+
+# ---- V2 layer 4: the think loop (design v2 sections 2 and 9.2) ----
+
+# The clone thinks outside conversation too: reflections
+# on what it lived, stored as experiences with
+# origin=thought in its own encrypted memory. Thoughts
+# are private (decision 1): their content is never logged
+# or sent anywhere - the log shows counts, durations and
+# token units only. Thinking never speaks by itself
+# (decision 7): a thought's proposal is recorded on the
+# thought experience and nowhere else. The loop needs the
+# memory (step 3) and the Cortex route; without either it
+# stays off and the conversation continues.
+
+# The model that thinks. Empty (the default) thinks with
+# the llmmodel - the same model as conversation, as
+# decided (decision 6).
+thinkmodel=
+
+# The think tick, in seconds (design section 2.6): how
+# often the loop wakes. In conversation it thinks more
+# often than this - a completed turn wakes it at once;
+# idle it thinks less often (thinkidleseconds below).
+thinktickseconds=5
+
+# Idle thinking: at most one thought per this many
+# seconds of idle wakefulness (decision 2: out of
+# conversation, less often).
+thinkidleseconds=180
+
+# The budgets (design section 9.2), in LLM tokens. A
+# budget of 0 is a hard off for its kind of thinking.
+# Idle thinking is hard-capped per hour:
+thinkbudgetperhour=20000
+# A conversation's own reflections (and its praise/
+# criticism classification) share this per-conversation
+# cap instead:
+thinkmaxperconversation=4000
+# One thought's output is capped at this many tokens:
+thinkmaxtokens=256
+# Once per night there is one short processing window -
+# the droom - that thinks at the tick cadence under this
+# nightly cap instead of the hourly budget. Since v2
+# layer 7 the droom's first work is consolidation - the
+# ended day settled into facts, person models and the
+# self-narrative - and it draws on this same cap:
+consolidationbudgetpernight=30000
+
+# The droom window: opens this many minutes after
+# midnight (local time; 180 = 03:00) and stays open this
+# many minutes. A window may run past midnight.
+thinkdroomstart=180
+thinkdroomminutes=30
+
+# Step 4 (arbitration and autonomy): the decide gate's
+# rules snapshot. The autonomy level is a rule of the
+# world (design section 6.4: worlds.rules cloneautonomy)
+# - but no channel carries a world's rules to Brains yet
+# (the law book's data home is open, decision 53), so
+# until one lands the snapshot is filled from these keys,
+# at the design's decided defaults. responsive = he
+# answers and joins when addressed and does not start;
+# social = the family-home shared-room level (since
+# step 5 the difference is real: initiation - a
+# resident's morning drift - belongs to social and
+# resident, not to responsive); silent = he speaks
+# only when a human speaks to him, and clone-to-clone
+# chatter stops entirely.
+cloneautonomy=responsive
+
+# Clone-to-clone chatter (design section 6.3: on, with a
+# small hourly budget, living room only): a hard cap on
+# chatter turns per hour per clone, the exchange bound
+# (at most this many turns with one clone, then the
+# cooldown), and the cooldown itself, in seconds. The
+# budget is kept in RAM - a restart starts a fresh hour;
+# the spend stays bounded by the metering and the
+# maintainer balance, which are persistent.
+chatterbudgetperhour=12
+chattermaxexchange=4
+chattercooldownseconds=300
+
+# The world-rule turn timeout of design section 6.1, in
+# seconds: a turn held open longer than this frees the
+# floor. 0 (the default) = no rule is served today, so
+# no timeout - a world's rules will carry the number
+# when a channel for them exists.
+turntimeoutseconds=0
+
+# Step 5 (resident life; design v1 section 9.1 extended
+# by design v2 section 12 item 9). These numbers run
+# ONLY for a clone whose API record says resident = 1;
+# any other clone's day stands awake and none of this
+# applies. The wake/sleep numbers are consolidated
+# decision 19's open question - never decided - so they
+# live here as configuration with a human day as the
+# default, not as decided constants. The clone row's
+# schedule JSON (decision 18) is not read: no decision
+# shapes its keys yet.
+#
+# When the night opens, in minutes after midnight
+# (local time), and how long it lasts. The droom window
+# (thinkdroomstart/thinkdroomminutes above) is expected
+# to fall inside it: consolidation is the sleeping
+# tier's work (design v2 section 4.5).
+sleepstart=1380
+sleepminutes=480
+# The evening wind-down before the night, in minutes:
+# autonomy drops to silent, and once the world is empty
+# he walks home to his rest place (his spawn).
+winddownminutes=30
+# An empty, quiet world standing this long puts him to
+# dozing where he sits; a human arriving, or his name
+# spoken by a human, wakes him from a doze.
+dozeafterseconds=900
+# A drive (design v2 section 2.4) at or over this level
+# raises a wish candidate for the think loop - at most
+# one wish per drive per six hours.
+drivewishlevel=70
+
+# V2 layer 8 (the biography): a directory where an
+# export the clone himself decides on is also written
+# as a readable file (biography-<form>-<timestamp>.md).
+# Empty (the default) keeps exports only in the clone's
+# encrypted sources store. There is no setting - and no
+# command - that makes an export happen: exporting is
+# the clone's own decision alone (decision 12), carried
+# out by his own think loop's review. Importing a
+# biography is the operator's one-shot mode instead:
+#   brains --import-biography <file> --config brains.conf
+biographypath=

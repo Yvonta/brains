@@ -1,5 +1,6 @@
 #include "yvontaapi.h"
 
+#include <strings.h>
 #include <curl/curl.h>
 #include <cjson/cJSON.h>
 
@@ -31,6 +32,41 @@ static size_t YVONTAAPI_WRITECALLBACK(void *contents, size_t size, size_t nmemb,
   response->data[response->len] = '\0';
 
   return realsize;
+}
+
+typedef struct {
+  char etag[128];
+} YVONTAAPIHEADERS;
+
+/* The map endpoint answers with the geometry hash in its
+   ETag header; capture it so the caller learns the hash
+   it just loaded (and can offer it back as If-None-Match
+   on a later fetch, the way Axon's client does). */
+static size_t YVONTAAPI_HEADERCALLBACK(char *buffer, size_t size, size_t nitems,
+                                       void *userp)
+{
+  size_t len = size * nitems;
+  YVONTAAPIHEADERS *headers = (YVONTAAPIHEADERS *)userp;
+  if(len > 5 && strncasecmp(buffer, "ETag:", 5) == 0)
+  {
+    const char *p = buffer + 5;
+    while(*p == ' ')
+    {
+      p++;
+    }
+    size_t valuelen = 0;
+    while(p[valuelen] && p[valuelen] != '\r' && p[valuelen] != '\n')
+    {
+      valuelen++;
+    }
+    if(valuelen >= sizeof(headers->etag))
+    {
+      valuelen = sizeof(headers->etag) - 1;
+    }
+    memcpy(headers->etag, p, valuelen);
+    headers->etag[valuelen] = '\0';
+  }
+  return len;
 }
 
 /* One JSON-RPC call, the way Axon's yvontaapi module makes
@@ -245,6 +281,7 @@ BOOL YVONTAAPI_CLONEGET(YVONTAAPI *v, YVONTAAPICLONE *out, char *message, int me
   YVONTAAPI_COPYSTRING(out->consentcloud, (int)sizeof(out->consentcloud), clone, "consentcloud");
   out->worldid = YVONTAAPI_GETNUMBER(clone, "worldid");
   YVONTAAPI_COPYSTRING(out->status, (int)sizeof(out->status), clone, "status");
+  out->resident = YVONTAAPI_GETNUMBER(clone, "resident") != 0;
 
   cJSON_Delete(json);
   return TRUE;
@@ -281,11 +318,11 @@ BOOL YVONTAAPI_BALANCE(YVONTAAPI *v, long long *balance, char *message, int mess
   return TRUE;
 }
 
-BOOL YVONTAAPI_USAGEREPORT(YVONTAAPI *v, const char *requestid, const char *route,
-                           long long units, long long cloneid,
+BOOL YVONTAAPI_USAGEREPORT(YVONTAAPI *v, const char *requestid, const char *stage,
+                           const char *route, long long units, long long cloneid,
                            BOOL *duplicate, char *message, int messagesize)
 {
-  if(!v || !requestid || !route || units < 0)
+  if(!v || !requestid || !stage || !route || units < 0)
   {
     return FALSE;
   }
@@ -297,7 +334,7 @@ BOOL YVONTAAPI_USAGEREPORT(YVONTAAPI *v, const char *requestid, const char *rout
   cJSON *params = cJSON_CreateObject();
   cJSON_AddStringToObject(params, "userid", v->userid);
   cJSON_AddStringToObject(params, "requestid", requestid);
-  cJSON_AddStringToObject(params, "stage", "llm");
+  cJSON_AddStringToObject(params, "stage", stage);
   cJSON_AddStringToObject(params, "route", route);
   cJSON_AddNumberToObject(params, "units", (double)units);
   if(cloneid > 0)
@@ -332,4 +369,90 @@ BOOL YVONTAAPI_USAGEREPORT(YVONTAAPI *v, const char *requestid, const char *rout
   }
   cJSON_Delete(json);
   return TRUE;
+}
+
+int YVONTAAPI_MAPGEOMETRY(YVONTAAPI *v, long long worldid, const char *knownhash,
+                          char **geometry, char *hash, int hashsize,
+                          char *message, int messagesize)
+{
+  if(!v || !geometry || worldid <= 0)
+  {
+    snprintf(message, (size_t)messagesize, "no world to fetch a map for");
+    return -1;
+  }
+  *geometry = NULL;
+  message[0] = '\0';
+
+  char url[700];
+  snprintf(url, sizeof(url), "%s/v1/worlds/%lld/map/geometry", v->baseurl, worldid);
+
+  YVONTAAPIRESPONSE response;
+  memset(&response, 0, sizeof(response));
+  YVONTAAPIHEADERS headersin;
+  memset(&headersin, 0, sizeof(headersin));
+
+  CURL *curl = curl_easy_init();
+  if(!curl)
+  {
+    snprintf(message, (size_t)messagesize, "curl init failed");
+    return -1;
+  }
+  struct curl_slist *headers = NULL;
+  char tokenheader[600];
+  snprintf(tokenheader, sizeof(tokenheader), "Api-Token: %s", v->apikey);
+  headers = curl_slist_append(headers, tokenheader);
+  if(knownhash && knownhash[0])
+  {
+    char etagheader[160];
+    snprintf(etagheader, sizeof(etagheader), "If-None-Match: %s", knownhash);
+    headers = curl_slist_append(headers, etagheader);
+  }
+  curl_easy_setopt(curl, CURLOPT_URL, url);
+  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+  curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, YVONTAAPI_WRITECALLBACK);
+  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+  curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, YVONTAAPI_HEADERCALLBACK);
+  curl_easy_setopt(curl, CURLOPT_HEADERDATA, &headersin);
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 3L);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+
+  CURLcode rc = curl_easy_perform(curl);
+  long status = 0;
+  if(rc == CURLE_OK)
+  {
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+  }
+  curl_slist_free_all(headers);
+  curl_easy_cleanup(curl);
+
+  if(rc != CURLE_OK)
+  {
+    snprintf(message, (size_t)messagesize, "api unreachable");
+    free(response.data);
+    return -1;
+  }
+  if(status == 304)
+  {
+    free(response.data);
+    return 0;
+  }
+  if(status == 404)
+  {
+    snprintf(message, (size_t)messagesize, "no published map for this world");
+    free(response.data);
+    return -1;
+  }
+  if(status != 200 || !response.data)
+  {
+    snprintf(message, (size_t)messagesize, "api http %ld", status);
+    free(response.data);
+    return -1;
+  }
+
+  *geometry = response.data;
+  if(hash && hashsize > 0)
+  {
+    snprintf(hash, (size_t)hashsize, "%s", headersin.etag);
+  }
+  return 1;
 }

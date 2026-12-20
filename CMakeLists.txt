@@ -34,6 +34,15 @@ add_executable(brains
   src/yvontaapi.c
   src/memory.c
   src/metering.c
+  src/emotion.c
+  src/body.c
+  src/goals.c
+  src/self.c
+  src/biography.c
+  src/think.c
+  src/worldmodel.c
+  src/floor.c
+  src/schedule.c
   src/commons.c
   src/linkedlist.c
   src/log.c

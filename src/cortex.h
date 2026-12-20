@@ -57,6 +57,13 @@ typedef struct {
     char baseurl[512];
     char apikey[512];
     char model[128];
+    long long maxtokens; /* > 0: the chat body asks Ollama to
+                            stop after this many generated
+                            tokens (options.num_predict);
+                            0 = no cap. The reply path leaves
+                            it 0; the think loop (v2 layer 4)
+                            sets its per-thought cap here, on
+                            its own CORTEX. */
     BOOL abort;       /* set with CORTEX_ABORT, read by the transfer */
     /* per-call stream state, reset at the top of CORTEX_CHAT */
     char line[8192];  /* one NDJSON line, assembled byte by byte */
@@ -95,3 +102,31 @@ void CORTEX_ABORT(CORTEX *v, BOOL abort);
  * how to close the turn. */
 int CORTEX_CHAT(CORTEX *v, CORTEXMESSAGE *messages, int messagecount,
                 CORTEXONSENTENCE onsentence, void *owner);
+
+/* The largest embedding CORTEX_EMBED hands back, in floats.
+ * The model class of design v2 section 5.2 is 768; the cap
+ * leaves room for a bigger model as a config change. */
+#define CORTEX_EMBEDCAP 4096
+
+/* Embed one text (v2 layer 3, design v2 section 5.2):
+ * POST {cortexbaseurl}/api/embed with the API-Key header
+ * and Ollama's own body shape {model, input} - one input,
+ * one vector back, plus Ollama's prompt_eval_count, which
+ * is the token count the embedding metering reports (the
+ * API's stage "embedding"). The model is the caller's
+ * embedmodel config value, not the chat model.
+ *
+ * On CORTEX_OK, vector holds *dimension floats (the
+ * caller's buffer, CORTEX_EMBEDCAP at most) and *tokens
+ * the reported count (0 when Ollama sent none). Any other
+ * outcome - unreachable, a non-200 (an unknown model is a
+ * 404 through Cortex, exactly as Ollama answers it), an
+ * error object, an unparsable answer - is CORTEX_FAILED,
+ * and an abort lands as CORTEX_ABORTED.
+ *
+ * The call keeps all of its state in locals - it never
+ * touches the chat stream state above - so it may run on
+ * the brain's main thread while a chat runs on the worker
+ * thread against the same CORTEX. */
+int CORTEX_EMBED(CORTEX *v, const char *model, const char *text,
+                 float *vector, int vectorcap, int *dimension, long long *tokens);
