@@ -1,3 +1,5 @@
+#include <curl/curl.h>
+
 #include "config.h"
 #include "brain.h"
 #include "axonclient.h"
@@ -50,6 +52,11 @@ static const char *MAIN_CONFIGPATH(int argc, char **argv)
 int main(int argc, char **argv)
 {
   LOG_CREATE(FALSE, FALSE, FALSE, logfun);
+
+  /* Once, before any thread exists (the cortex module's
+     chats run on a worker thread) - the same place Axon
+     initialises it. */
+  curl_global_init(CURL_GLOBAL_DEFAULT);
 
   CONFIG *config = CONFIG_CREATE(MAIN_CONFIGPATH(argc, argv));
 

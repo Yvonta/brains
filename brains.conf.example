@@ -3,9 +3,9 @@
 # run: ./brains --config brains.conf
 # Every value here can also be set from the environment as
 # BRAINS_<KEY> in capitals (BRAINS_AXONURL, BRAINS_APIKEY,
-# BRAINS_USERID, BRAINS_REPLYTEXT); the environment wins over
-# the file. Placeholder values only - never commit a filled-in
-# file: apikey and userid are credentials.
+# BRAINS_USERID, ...); the environment wins over the file.
+# Placeholder values only - never commit a filled-in file:
+# apikey, userid and cortexapikey are credentials.
 
 # Axon WebSocket endpoint this clone joins. ws:// for a local
 # Axon, wss:// in production.
@@ -22,8 +22,79 @@ apikey=
 # user row - not the numeric user id.
 userid=
 
-# Step 1 only: the canned reply. With no AI built yet, the
-# clone answers a final text from a human with exactly this
-# sentence, followed by endstream. Later steps replace this
-# with real replies; the key then goes away.
+# Step 1: the canned reply, used only while no Cortex is
+# configured below (cortexbaseurl empty). The clone then
+# answers a final text from a human with exactly this
+# sentence, followed by endstream.
 replytext=Hello, I am a clone. I cannot really talk yet - my brain is still being built.
+
+# ---- Step 2: the LLM pipeline (Cortex / Ollama) ----
+
+# Cortex base URL (the same service Axon uses for speech),
+# e.g. http://127.0.0.1:17902 on Dirk's machine. Empty (the
+# default) leaves the LLM off: step-1 canned replies.
+cortexbaseurl=
+
+# The key for Cortex, sent as the API-Key header - the same
+# value as Cortex's own API_KEY and Axon's cortexapikey.
+cortexapikey=
+
+# The Ollama model on Cortex that does the talking.
+llmmodel=gemma2:2b
+
+# Which LLM route to use. Only "cortex" is built in step 2;
+# any other value is logged and answers fallbacktext instead
+# (the Grok route is only for testing / GPU-less machines and
+# comes later).
+llmroute=cortex
+
+# The clone's persona: free text, used as the core of the
+# system prompt. The clone's own name (from the welcome) and
+# who it is talking with are added automatically - do not
+# repeat them here. Example, for the Santa test clone:
+persona=You are Santa Claus, a warm and cheerful clone who lives in a seaside village in the Yvonta world. You love Christmas, cookies and long walks on the beach. You answer briefly and kindly, in the language of the person talking to you.
+
+# One short sentence the clone says when the LLM route
+# fails (Cortex down, wrong key, model error) - the clone
+# never stays silent and never retries in a loop.
+fallbacktext=Sorry, I cannot answer right now.
+
+# ---- Step 3: clone data, local memory, metering ----
+
+# The Yvonta API base URL, for this clone's own calls:
+# fetching its clone record (cloneget), the maintainer
+# balance, and the LLM usage reports. The default is the
+# live host - for LOCAL testing set your local API, e.g.
+# http://127.0.0.1:17901 (Dirk's local API port).
+apibaseurl=https://yvonta.net
+
+# The one graceful line the clone says when the balance is
+# zero: it delivers this once, then stays present but
+# quiet until credits return. It never asks a visitor for
+# credits.
+graceline=I have to be quiet for now - my credits have run out. I hope we can talk again soon.
+
+# The clone's own memory database: a STANDALONE MariaDB
+# (not the API's database). Brains creates and uses one
+# database per clone, named clone<cloneid>, and creates
+# the datamodel's tables in it. The database user needs
+# rights on clone% databases only - the setup script
+# brains-stap3-setup.sh creates exactly that user.
+memoryhost=127.0.0.1
+memoryport=3306
+memoryuser=
+memorypassword=
+
+# The memory key: 64 hex characters (32 bytes), the
+# AES-256-GCM key for everything personal in the memory
+# database. Generate one with: openssl rand -hex 32
+# Keep it ONLY in this file (0600) or in the BRAINS_MEMORYKEY
+# environment variable - never in a database, never in a
+# backup that also holds a memory dump. LOSE THE KEY =
+# LOSE THE MEMORY: without it nothing in the database can
+# ever be read again, by anyone. A wrong key fails the
+# startup canary check and the clone will not converse.
+# Empty (the default) leaves persistent memory OFF: the
+# clone then runs exactly as in step 2 (RAM history only,
+# no clone record, no metering).
+memorykey=

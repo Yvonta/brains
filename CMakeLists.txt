@@ -14,7 +14,15 @@ find_package(Threads REQUIRED)
 
 find_library(WEBSOCKETS_LIBRARY NAMES websockets REQUIRED)
 find_library(CJSON_LIBRARY NAMES cjson REQUIRED)
+find_library(CURL_LIBRARY NAMES curl REQUIRED)
 find_path(CJSON_INCLUDE_DIR NAMES cjson/cJSON.h REQUIRED)
+# Step 3: the clone's memory lives in its own MariaDB
+# (libmariadb client) and is encrypted with OpenSSL's EVP
+# AES-256-GCM (libcrypto).
+find_library(MARIADB_LIBRARY NAMES mariadb mariadbclient REQUIRED)
+find_library(CRYPTO_LIBRARY NAMES crypto REQUIRED)
+find_path(MARIADB_INCLUDE_DIR NAMES mysql.h
+  PATHS /usr/include/mariadb /usr/local/include/mariadb /usr/include/mysql /usr/include)
 
 add_executable(brains
   src/main.c
@@ -22,17 +30,24 @@ add_executable(brains
   src/axonclient.c
   src/buspackage.c
   src/config.c
+  src/cortex.c
+  src/yvontaapi.c
+  src/memory.c
+  src/metering.c
   src/commons.c
   src/linkedlist.c
   src/log.c
 )
 
-target_include_directories(brains PRIVATE src ${CJSON_INCLUDE_DIR})
+target_include_directories(brains PRIVATE src ${CJSON_INCLUDE_DIR} ${MARIADB_INCLUDE_DIR})
 target_compile_options(brains PRIVATE -Wall -Wextra)
 target_link_libraries(brains PRIVATE
   Threads::Threads
   ${WEBSOCKETS_LIBRARY}
   ${CJSON_LIBRARY}
+  ${CURL_LIBRARY}
+  ${MARIADB_LIBRARY}
+  ${CRYPTO_LIBRARY}
   m
 )
 

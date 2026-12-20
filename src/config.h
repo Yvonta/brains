@@ -14,16 +14,30 @@
  * default (handled in main.c).
  *
  * This file holds the clone's credentials: the maintainer
- * Api-Token (apikey) and this clone's own userid login token.
- * Keep the filled-in file at 0600 permissions; the values are
- * never logged.
+ * Api-Token (apikey), this clone's own userid login token,
+ * and (step 3) the memory database password and the memory
+ * encryption key. Keep the filled-in file at 0600
+ * permissions; the values are never logged.
  */
 
 typedef struct {
-    char axonurl[512];   /* Axon WebSocket endpoint, ws:// or wss:// */
-    char apikey[512];    /* maintainer Api-Token, sent in the hello package */
-    char userid[512];    /* this clone's userid login token, sent in the hello package */
-    char replytext[512]; /* step 1: the canned reply sentence (no AI yet) */
+    char axonurl[512];      /* Axon WebSocket endpoint, ws:// or wss:// */
+    char apikey[512];       /* maintainer Api-Token, sent in the hello package */
+    char userid[512];       /* this clone's userid login token, sent in the hello package */
+    char replytext[512];    /* step 1: the canned reply sentence (LLM route off) */
+    char cortexbaseurl[512];/* step 2: Cortex base URL; empty = LLM off, canned replies */
+    char cortexapikey[512]; /* step 2: key for Cortex, sent as the API-Key header */
+    char llmmodel[128];     /* step 2: Ollama model name on Cortex */
+    char persona[1024];     /* step 2: free-text system persona for the clone */
+    char fallbacktext[512]; /* step 2: one sentence spoken when the LLM route fails */
+    char llmroute[64];      /* step 2: which LLM route; only "cortex" is built */
+    char apibaseurl[512];   /* step 3: Yvonta API base URL (clone fetch, balance, usage reports) */
+    char graceline[512];    /* step 3: the one line spoken when the credits run out */
+    char memoryhost[256];   /* step 3: host of the clone's own memory MariaDB */
+    int memoryport;         /* step 3: port of the memory MariaDB */
+    char memoryuser[128];   /* step 3: database user for the memory database */
+    char memorypassword[256]; /* step 3: that user's password; never logged */
+    char memorykey[128];    /* step 3: the memory encryption key, 64 hex chars; never logged */
 } CONFIG;
 
 /* Reads the file at path (may be NULL or missing), then the
