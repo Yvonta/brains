@@ -292,7 +292,13 @@ def main():
         thinkconf_zero = ["thinktickseconds=1", "thinkidleseconds=600",
                           "thinkbudgetperhour=0",
                           "thinkmaxperconversation=0",
-                          "consolidationbudgetpernight=0", droom_off]
+                          "consolidationbudgetpernight=0", droom_off,
+                          # section 5A: the prompt-capture runs
+                          # below prove the self block's full
+                          # rendering, so the stage's line cap
+                          # is opened for them; the cap itself
+                          # is proven in the stage suite.
+                          "stagemaxlines=12"]
 
         def circle():
             """The persons' clone-side labels, by row. A

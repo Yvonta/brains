@@ -527,14 +527,19 @@ def main():
         chats = converse(henk, clonepart,
                          "Vertel nog eens over de perenboom.")
         prompt = read_file(dump)
+        logtext = read_file(log_c2)
         report("(5) after a restart, the cue recalls the reflection: "
-               "the prompt carries the thought's marker text, labelled "
-               "as a thought from the clone's own life",
+               "the recall runs and scores it in the log - and since "
+               "section 5A the thought's text no longer enters the "
+               "conversation prompt raw (the thinker is recall's "
+               "customer now, not the speaking self)",
                live and arrived and chats == SENTENCES
-               and "Ik denk nog na over perenboom" in prompt
-               and "(my own life, thought," in prompt,
+               and "recall: experience" in logtext
+               and "Ik denk nog na over perenboom" not in prompt
+               and "(my own life, thought," not in prompt,
                f"marker={'Ik denk nog na over perenboom' in prompt} "
-               f"thoughtlabel={'(my own life, thought,' in prompt}")
+               f"thoughtlabel={'(my own life, thought,' in prompt} "
+               f"recalled={'recall: experience' in logtext}")
         henk.close()
         code = stop_brains(brains)
         report("phase C: brains exits clean on sigterm", code == 0,

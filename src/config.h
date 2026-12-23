@@ -29,6 +29,7 @@ typedef struct {
     char cortexapikey[512]; /* step 2: key for Cortex, sent as the API-Key header */
     char llmmodel[128];     /* step 2: Ollama model name on Cortex */
     char persona[1024];     /* step 2: free-text system persona for the clone */
+    char cardfacts[1024];   /* section 5A: the identity card's anchor facts, served in the prompt under the persona; empty = no facts line */
     char fallbacktext[512]; /* step 2: one sentence spoken when the LLM route fails */
     char llmroute[64];      /* step 2: which LLM route; only "cortex" is built */
     char apibaseurl[512];   /* step 3: Yvonta API base URL (clone fetch, balance, usage reports) */
@@ -41,6 +42,8 @@ typedef struct {
     char embedmodel[128];   /* v2 layer 3: the embedding model on Cortex (design v2 section 5.2) */
     int recallcandidates;   /* v2 layer 3: the bounded candidate set of hybrid retrieval (section 5.3) */
     int recalltop;          /* v2 layer 3: how many recalled memories enter the prompt (section 4.4) */
+    int stagemaxturns;      /* section 5A: how many of the last history turns the conversation prompt may hold */
+    int stagemaxlines;      /* section 5A: how many lines of the self block may stand on the stage */
     int weightvector;       /* v2 layer 3: the hybrid score's weights, integer percents (section 5.3) */
     int weightemotion;
     int weightkeyword;

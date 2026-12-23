@@ -3783,3 +3783,222 @@ narrates less under the new prompt, and whether the
 first person holds over a long conversation. The
 mock Cortex is a contract double; it proves the
 prompt's shape, never its effect.
+
+# Brains build log — 2026-12-22: the stage (design v2
+section 5A)
+
+Dirk's step, named the same day the fragment loops
+showed themselves live: Bram's answers collapsed into
+"Five. Three." and "We walk.", Gandhi answered three
+different questions with the same "…Dust.", and
+gemma2, gemma3 and llama3 all did it — so the cause
+was what Brains feeds every model, not the model.
+Section 5A of the design (written earlier that day)
+is the answer: the conversation prompt becomes a
+small stage, and a speech gate stands between the
+stage and the visitor. This build implements the
+prompt and gate halves; the thinker-as-editor half
+(section 5A.4, consolidation as compression) is the
+named remainder, not built here.
+
+## What changed
+
+1. **The prompt is the stage** (brain.c,
+   BRAIN_BUILDREQUEST). It now assembles: the persona
+   (the identity card's seed), the invars lines as
+   before, at most `stagemaxlines` lines of the self
+   block (BRAIN_STAGELINES — the full self still
+   exists behind the stage, only its first lines are
+   served), the world and goal renderings as before,
+   and only the last `stagemaxturns` turns of the
+   history. The full persisted history still loads at
+   startup and still grows; nothing is forgotten —
+   the conversation simply no longer sees past its
+   newest turns, so a fragment an old turn left
+   behind cannot echo into today's prompt.
+
+2. **Raw recall leaves the conversation prompt.**
+   BRAIN_RECALL still runs at every turn's start —
+   it logs its scores and meters its embedding
+   exactly as before — but its rendered block is no
+   longer placed in the prompt. Retrieval's customer
+   is the thinker now (section 5A.6). The clone's own
+   earlier utterances, recalled raw, were the hall of
+   mirrors the loops fed on.
+
+3. **The speech gate's repeat check** (brain.c,
+   BRAIN_GENPUMP and the gate helpers above it), next
+   to the stage-direction strip guard of the same
+   day, whose behaviour is unchanged. The gate is
+   deterministic and judges fragment-scale replies
+   only, against the clone's last three replies:
+   (a) a verbatim repeat of an earlier reply of at
+   most 6 content words, or (b) a reply built of
+   fragments (every sentence at most 2 content
+   words, at most 12 in all) whose words mostly
+   already stood in the last three replies. Its
+   streaming form: sentences go out as they are
+   generated, as they always did — unless the reply's
+   first sentence is itself fragment-scale and
+   already stood as a sentence in a recent reply.
+   Then the whole reply is held unsent until the
+   generation completes and is judged whole. A held
+   repeat is regenerated once, with the repeated text
+   named in the prompt ("You already said: ... Do
+   not repeat it; answer the question in your own
+   words."); a regeneration that repeats too is
+   never spoken and never stored — the fallback
+   sentence closes the turn and is what the history
+   and the memory keep. Every hold is logged plainly
+   ("reply held: repeat of earlier reply"). A held
+   reply that is aborted or fails midway was never
+   sent at all, so nothing of it is metered.
+
+4. **Two config keys** (config.c, brains.conf.example):
+   `stagemaxturns` (default 8) and `stagemaxlines`
+   (default 3), loaded the shared way — defaults,
+   file, BRAINS_ environment — like every other key.
+
+## Tests
+
+New suite `tests/test_brains_stage.py` — 10/10:
+the history cap (with stagemaxturns=2 a poisoned
+early turn's words are nowhere in the captured
+request, the newest turn is), the gate's
+regeneration under the ban (the listener hears the
+corrected answer, the ban line stands in the
+regeneration request), the persistent repeat ending
+in the fallback sentence with the repeat never sent
+and never stored, and a normal turn afterwards
+whose history holds each delivered reply exactly
+once. The mock Cortex gained "herhaal" shapes for
+it. Suite expectations that asserted the old prompt
+shape were updated to section 5A, none weakened:
+the retrieval suite's (2), (3) and (5) (recall now
+proven in its log, its absence from the prompt
+asserted), the think suite's (5) (same flip for a
+recalled thought), the biography suite's (6a)/(6b)
+(provenance labels absent from the prompt; the seam
+lives in the store), the narration suite's (3) (its
+scripted spoken sentence is a verbatim repeat of
+the previous turn's reply and is now, correctly,
+held by the gate) and (7b) (the recent window), and
+the self suite's prompt-capture runs open the line
+cap (stagemaxlines=12) to keep proving the full
+self rendering.
+
+Full regression, Release and ASan/UBSan builds,
+-Wall -Wextra, zero warnings, identical readings on
+both: step-1 8/8, step-2 (llm) 13/13, step-3 20/20,
+inner-state 14/14, retrieval 20/20, think 22/22,
+goals 26/26, worldmodel 12/12, self 20/20,
+biography 26/26, step-4 21/21, narration 12/12,
+stage 10/10, resident 31/31 — the C unit tests
+(innerstate, worldmodel, floor, schedule) ride
+inside their suites and are green with them. (The
+resident suite's ASan run was interrupted once by
+a runtime restart that temporarily removed the
+environment's libwebsockets/MariaDB packages; once
+they were restored it was re-run and read 31/31,
+so no reading is missing.)
+
+## Not tested
+
+What only Dirk's machines can prove: whether Gandhi
+and Bram, restarted on this build with their
+poisoned histories, now hold a conversation — the
+gate caps what their old fragments can still do
+(the last 8 turns, and no repeat of them), and the
+stage suite proves the mechanism against the mock,
+never its effect on a real model. Section 5A.4's
+other half — the thinker as editor, consolidation
+as compression, the "does it answer?" gate check —
+is not built; it is the named next step if Dirk
+calls it.
+
+# Brains build log — 2026-12-22 (evening): the card's
+anchor facts (cardfacts)
+
+A small follow-up to the stage, commissioned the same
+evening. After the section 5A build, the stage prompt
+was A/B-tested against Dirk's real Cortex (gemma2:2b)
+from outside: the old full prompt leaked its planted
+fragments into the answers ("...a seed." opening one,
+"that seed" closing the next), while the stage prompt
+answered clean — and adding a few factual anchor
+sentences to the card ("What I know about myself: ...")
+removed the remaining confabulation: Brandon Cole then
+told how Cole Air began (the cancelled flight, the
+blackboard, the sold seats) correctly, where without
+the facts he invented a music producer. Dirk was asked
+whether the anchors should be baked into the biography
+text or stand as their own setting; he left the choice
+to Muse ("Wat is het beste? In dit geval weet ik het
+niet"), and the answer is B: the card is a setting of
+who he is, not a chapter of his life — anchors can be
+corrected without re-importing a biography.
+
+## What changed
+
+1. **New config key `cardfacts`** (config.h,
+   config.c, brains.conf.example): a single line of
+   anchor facts, loaded the shared way (defaults —
+   empty — then the file, then BRAINS_CARDFACTS),
+   handled exactly like persona (1024-byte buffer, the
+   reader's `#` truncation included). No panel change:
+   the PHP beheer caps persona at 950 chars and
+   cardfacts is a separate key, so the panel could
+   later grow its own field for it; that is a panel
+   step, not this one.
+
+2. **Served on the stage** (brain.c,
+   BRAIN_BUILDREQUEST; brain.h carries the field and
+   a warn-once flag): when cardfacts is non-empty it
+   stands in the system message directly under the
+   persona, prefixed with "What I know about myself: "
+   — unless the value already opens with that prefix,
+   in which case it is served as it stands. It is part
+   of the stage itself, never trimmed by
+   stagemaxlines. If the facts would overflow what is
+   left of the system message, snprintf cuts them
+   cleanly at the buffer's end, the stage goes on
+   without the tail, and one plain warning is logged
+   ("cardfacts is too long for the prompt; its tail
+   was cut") — never a crash, never a silent loss.
+
+## Tests
+
+The stage suite grows by three checks, 17/17:
+(5a) with cardfacts unset, no facts line stands in the
+system content — the prompt is exactly the section 5A
+shape; (5b) set, the facts stand directly under the
+persona under Brains' own heading, exactly once, and
+the clone answers as usual; (5c) a value that already
+opens with the heading keeps it once, not twice, and
+a near-cap value (993 chars) is served whole while
+the clone still answers.
+
+Full regression, Release and ASan/UBSan builds,
+-Wall -Wextra, zero warnings, identical readings on
+both: step-1 8/8, step-2 (llm) 13/13, step-3 20/20,
+inner-state 14/14, retrieval 20/20, think 22/22,
+goals 26/26, worldmodel 12/12, self 20/20,
+biography 26/26, step-4 21/21, narration 12/12,
+stage 17/17, resident 31/31 — the C unit tests ride
+inside their suites and are green with them. (The
+ASan pass was interrupted once by a runtime restart
+that removed the environment's libwebsockets/MariaDB
+packages; once the environment restored them and the
+MariaDB server was started again, the pass was
+resumed and completed, so no reading is missing.)
+
+## Not tested
+
+What only Dirk's machines can prove: a clone restarted
+on this build with a filled cardfacts line — Brandon
+with his Cole Air anchors in the config — holding the
+facts over a long real conversation. The A/B that
+motivates the key ran against the real Cortex but
+through hand-built prompts, not through Brains; the
+stage suite proves the serving mechanism against the
+mock, never its effect on a real model.

@@ -27,6 +27,7 @@ static void apply(CONFIG *v, const char *key, const char *value)
     else if (strcmp(key, "cortexapikey") == 0) set_str(v->cortexapikey, (int)sizeof(v->cortexapikey), value);
     else if (strcmp(key, "llmmodel") == 0) set_str(v->llmmodel, (int)sizeof(v->llmmodel), value);
     else if (strcmp(key, "persona") == 0) set_str(v->persona, (int)sizeof(v->persona), value);
+    else if (strcmp(key, "cardfacts") == 0) set_str(v->cardfacts, (int)sizeof(v->cardfacts), value);
     else if (strcmp(key, "fallbacktext") == 0) set_str(v->fallbacktext, (int)sizeof(v->fallbacktext), value);
     else if (strcmp(key, "llmroute") == 0) set_str(v->llmroute, (int)sizeof(v->llmroute), value);
     else if (strcmp(key, "apibaseurl") == 0) set_str(v->apibaseurl, (int)sizeof(v->apibaseurl), value);
@@ -50,6 +51,16 @@ static void apply(CONFIG *v, const char *key, const char *value)
     {
         int count = atoi(value);
         if (count > 0 && count <= 20) v->recalltop = count;
+    }
+    else if (strcmp(key, "stagemaxturns") == 0)
+    {
+        int count = atoi(value);
+        if (count > 0 && count <= 10) v->stagemaxturns = count;
+    }
+    else if (strcmp(key, "stagemaxlines") == 0)
+    {
+        int count = atoi(value);
+        if (count >= 0 && count <= 32) v->stagemaxlines = count;
     }
     else if (strcmp(key, "weightvector") == 0) v->weightvector = atoi(value);
     else if (strcmp(key, "weightemotion") == 0) v->weightemotion = atoi(value);
@@ -194,6 +205,16 @@ CONFIG *CONFIG_CREATE(const char *path)
     copy_str(v->embedmodel, (int)sizeof(v->embedmodel), "nomic-embed-text");
     v->recallcandidates = 200;
     v->recalltop = 3;
+    /* section 5A (the stage): the conversation prompt is
+       a small room that does not grow with the clone's
+       age - the last 8 history turns, however long the
+       loaded history is, and at most 3 lines of the self
+       block beside the persona. The full history and the
+       full self still exist behind the stage; these two
+       numbers only bound what is served to the speaking
+       self. */
+    v->stagemaxturns = 8;
+    v->stagemaxlines = 3;
     v->weightvector = 40;
     v->weightemotion = 25;
     v->weightkeyword = 15;
@@ -287,11 +308,12 @@ CONFIG *CONFIG_CREATE(const char *path)
     /* environment wins over the file */
     const char *keys[] = {"axonurl", "apikey", "userid", "replytext",
                           "cortexbaseurl", "cortexapikey", "llmmodel",
-                          "persona", "fallbacktext", "llmroute",
+                          "persona", "cardfacts", "fallbacktext", "llmroute",
                           "apibaseurl", "graceline",
                           "memoryhost", "memoryport", "memoryuser",
                           "memorypassword", "memorykey", "embedmodel",
                           "recallcandidates", "recalltop",
+                          "stagemaxturns", "stagemaxlines",
                           "weightvector", "weightemotion", "weightkeyword",
                           "weightimportance", "weightrecency",
                           "thinkmodel", "thinktickseconds", "thinkidleseconds",

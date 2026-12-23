@@ -56,6 +56,17 @@ llmroute=cortex
 # repeat them here. Example, for the Santa test clone:
 persona=I am Santa Claus, a warm and cheerful clone who lives in a seaside village in the Yvonta world. I love Christmas, cookies and long walks on the beach.
 
+# The identity card's anchor facts (section 5A): a few
+# short, true sentences the clone must always have at
+# hand - how his life's work began, who his family is,
+# where he lives - served in the prompt directly under
+# the persona, under the heading "What I know about
+# myself: " (Brains adds the heading; do not write it
+# here). Keep it short: a handful of facts, not a second
+# biography - the biography itself lives in his memory.
+# Empty (the default) serves no facts line.
+cardfacts=
+
 # One short sentence the clone says when the LLM route
 # fails (Cortex down, wrong key, model error) - the clone
 # never stays silent and never retries in a loop.
@@ -114,9 +125,23 @@ embedmodel=nomic-embed-text
 
 # Hybrid retrieval bounds: at most this many candidate
 # experiences are decrypted and scored per question, and
-# at most this many recalled memories enter the prompt.
+# at most this many recalled memories are scored for the
+# thinker (since section 5A the conversation prompt no
+# longer carries raw recalls at all).
 recallcandidates=200
 recalltop=3
+
+# ---- Section 5A: the stage ----
+
+# The conversation prompt is a small room that does not
+# grow with the clone's age: only the last stagemaxturns
+# turns of the history are served to the speaking self,
+# however much history is loaded, and at most
+# stagemaxlines lines of the self block stand beside the
+# persona. Nothing is forgotten - the full history and
+# the full self remain behind the stage, for the thinker.
+stagemaxturns=8
+stagemaxlines=3
 
 # The hybrid score's weights, as integer percents (design
 # v2 section 5.3 starting values; they are normalised at

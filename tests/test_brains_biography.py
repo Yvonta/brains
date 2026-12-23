@@ -49,8 +49,12 @@ Checks (the layer's contract):
       from the think loop's review; the operator modes
       and the Axon/API surfaces expose no export.
   (6) retrieval provenance: an original-life memory
-      surfaces in the prompt labelled as the given life,
-      a clone-life memory as the clone's own.
+      and a clone-life memory both surface in the recall
+      (proven in its log); since section 5A neither is
+      served raw into the conversation prompt, so the
+      check asserts the provenance labels' absence from
+      the prompt's system message - the seam is kept in
+      the store, not dressed onto the stage.
 
     python3 tests/test_brains_biography.py [brains-binary] [axon-binary]
 
@@ -450,25 +454,53 @@ def main():
                  "Where in Zwolle was the bakery, Karel?")
         human.close()
         prompt = read_file(dump)
-        report("(6a) an original-life memory surfaces as "
-               "what it is: the prompt labels it 'the life "
-               "I was given, from the biography', with "
-               "its town",
-               stored and "(the life I was given, from the "
-               "biography," in prompt and "Zwolle" in prompt,
-               f"label={'the life I was given' in prompt}")
+        logtext = read_file(log_b1)
+        try:
+            call = json.loads(prompt)
+            system = " ".join(m.get("content") or ""
+                              for m in call.get("messages") or []
+                              if m.get("role") == "system")
+        except ValueError:
+            system = ""
+        report("(6a) an original-life memory surfaces in "
+               "the recall (the log scores it) - and since "
+               "section 5A it is no longer served raw into "
+               "the conversation prompt: its provenance "
+               "label does not stand in the system message. "
+               "The seam between the two lives lives in "
+               "the store and with the thinker now, not on "
+               "the stage (the town itself may still stand "
+               "on the identity card, as the given life's "
+               "newest narrative line - that is the card "
+               "working as designed, not a raw recall)",
+               stored and "recall: experience" in logtext
+               and "(the life I was given, from the "
+               "biography," not in system,
+               f"label={'the life I was given' in system} "
+               f"recalled={'recall: experience' in logtext}")
         human = join_human(AXON_URL, rijk["apikey"], rijk["humantoken"])
         human.move_to(-5.0, 4.0, tracker=obs)
         converse(human, clonepart,
                  "Wat weet je nog van de perenboom in de tuin?")
         human.close()
         prompt = read_file(dump)
-        report("(6b) a clone-life memory surfaces as the "
-               "clone's own: '(my own life, lived,' - the "
-               "two lives are never dressed as each other",
-               "(my own life, lived," in prompt
-               and "perenboom" in prompt,
-               f"own={'(my own life' in prompt}")
+        logtext = read_file(log_b1)
+        try:
+            call = json.loads(prompt)
+            system = " ".join(m.get("content") or ""
+                              for m in call.get("messages") or []
+                              if m.get("role") == "system")
+        except ValueError:
+            system = ""
+        report("(6b) a clone-life memory surfaces in the "
+               "recall too (the log scores it), and its "
+               "provenance label no longer stands in the "
+               "prompt's system message either - the two "
+               "lives are never dressed as each other, "
+               "because neither is served raw (section 5A)",
+               "recall: experience" in logtext
+               and "(my own life, lived," not in system,
+               f"own={'(my own life' in system}")
         code = stop_brains(brains)
         obs.close()
         time.sleep(0.5)

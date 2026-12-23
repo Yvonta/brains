@@ -1346,7 +1346,11 @@ static void BRAIN_RESIDENTSTEP(BRAIN *v)
    v->recallblock with the rendered recalls (empty when
    nothing surfaces) and logs the count, the top score,
    the time it took, and one line per recalled memory with
-   its five score components. */
+   its five score components. Since section 5A the block
+   is no longer rendered into the conversation prompt -
+   retrieval's customer is the thinker - but the run,
+   its log lines and its embedding metering are exactly
+   as they were. */
 static void BRAIN_RECALL(BRAIN *v, int index)
 {
   v->recallblock[0] = '\0';
@@ -1750,18 +1754,151 @@ static void BRAIN_BALANCESTEP(BRAIN *v)
   }
 }
 
-/* One generated sentence, from the worker thread: queue it
-   for the main loop to send, and keep the full reply text
-   for the history. Nothing here touches the Axon client -
-   that stays on the main thread. */
+/* The reply guard, on the conversation path only (the
+   think and biography paths have their own sentence
+   callbacks and are not filtered): a small model still
+   narrates stage directions even with the first-person
+   conversation block in the prompt - Gandhi's spoken
+   answer to a visitor was once literally "(I sit up
+   straight, my eyes locking onto Marlon Dimaunahan's,
+   and I speak in a normal, conversational tone)". What
+   is spoken must be words, so a sentence that is nothing
+   but a stage direction never reaches Axon, the history
+   or the memory:
+     - a sentence entirely wrapped in ( ... ) is dropped;
+     - a sentence entirely wrapped in * ... * is dropped;
+     - a leading ( ... ) or * ... * segment at the very
+       start of a sentence is dropped, the spoken text
+       after it is kept;
+     - brackets inside a spoken sentence are his own
+       words and stay ("Truth (satyagraha) is what I
+       live by." is untouched).
+   An unmatched opener is no segment at all: the sentence
+   is kept as it came. The cleaned sentence lands in out;
+   an empty out means the sentence was only stage
+   directions. Unmarked narration in plain sentences is
+   not caught here - this guard only removes the marked
+   form. */
+static void BRAIN_STRIPSENTENCE(const char *sentence, char *out, size_t outsize)
+{
+  char work[BRAIN_SENTENCECAP];
+  snprintf(work, sizeof(work), "%s", sentence);
+  const char *start = work;
+  for(;;)
+  {
+    while(*start == ' ' || *start == '\t' || *start == '\n' || *start == '\r')
+    {
+      start++;
+    }
+    size_t len = strlen(start);
+    while(len > 0 && (start[len - 1] == ' ' || start[len - 1] == '\t' ||
+                       start[len - 1] == '\n' || start[len - 1] == '\r'))
+    {
+      len--;
+    }
+    if(len == 0)
+    {
+      out[0] = '\0';
+      return;
+    }
+    if(start[0] == '(')
+    {
+      int depth = 0;
+      size_t close = 0;
+      BOOL found = FALSE;
+      for(size_t i = 0; i < len; i++)
+      {
+        if(start[i] == '(')
+        {
+          depth++;
+        }
+        else if(start[i] == ')')
+        {
+          depth--;
+          if(depth == 0)
+          {
+            close = i;
+            found = TRUE;
+            break;
+          }
+        }
+      }
+      if(!found)
+      {
+        break;
+      }
+      if(close == len - 1)
+      {
+        out[0] = '\0';
+        return;
+      }
+      start += close + 1;
+      continue;
+    }
+    if(start[0] == '*')
+    {
+      size_t close = 0;
+      BOOL found = FALSE;
+      for(size_t i = 1; i < len; i++)
+      {
+        if(start[i] == '*')
+        {
+          close = i;
+          found = TRUE;
+          break;
+        }
+      }
+      if(!found)
+      {
+        break;
+      }
+      if(close == len - 1)
+      {
+        out[0] = '\0';
+        return;
+      }
+      start += close + 1;
+      continue;
+    }
+    break;
+  }
+  size_t len = strlen(start);
+  while(len > 0 && (start[len - 1] == ' ' || start[len - 1] == '\t' ||
+                     start[len - 1] == '\n' || start[len - 1] == '\r'))
+  {
+    len--;
+  }
+  if(len >= outsize)
+  {
+    len = outsize - 1;
+  }
+  memcpy(out, start, len);
+  out[len] = '\0';
+}
+
+/* One generated sentence, from the worker thread: run it
+   past the reply guard, queue what is spoken for the
+   main loop to send, and keep the full reply text for
+   the history. A sentence the guard empties is counted
+   in gendropped and goes nowhere - not to Axon, not to
+   the history, not to the memory. Nothing here touches
+   the Axon client - that stays on the main thread. */
 static void BRAIN_ONSENTENCE(void *owner, const char *sentence)
 {
   BRAIN *v = (BRAIN *)owner;
+  char spoken[BRAIN_SENTENCECAP];
+  BRAIN_STRIPSENTENCE(sentence, spoken, sizeof(spoken));
   pthread_mutex_lock(&v->genlock);
+  if(spoken[0] == '\0')
+  {
+    v->gendropped++;
+    pthread_mutex_unlock(&v->genlock);
+    return;
+  }
   if(v->genqueuecount < BRAIN_MAXQUEUESENTENCES)
   {
     int tail = (v->genqueuehead + v->genqueuecount) % BRAIN_MAXQUEUESENTENCES;
-    snprintf(v->genqueue[tail], sizeof(v->genqueue[tail]), "%s", sentence);
+    snprintf(v->genqueue[tail], sizeof(v->genqueue[tail]), "%s", spoken);
     v->genqueuecount++;
   }
   size_t used = strlen(v->genreply);
@@ -1771,12 +1908,12 @@ static void BRAIN_ONSENTENCE(void *owner, const char *sentence)
     v->genreply[used] = '\0';
   }
   size_t room = sizeof(v->genreply) - used - 1;
-  size_t add = strlen(sentence);
+  size_t add = strlen(spoken);
   if(add > room)
   {
     add = room;
   }
-  memcpy(v->genreply + used, sentence, add);
+  memcpy(v->genreply + used, spoken, add);
   v->genreply[used + add] = '\0';
   pthread_mutex_unlock(&v->genlock);
 }
@@ -1798,11 +1935,67 @@ static void *BRAIN_GENTHREAD(void *arg)
   return NULL;
 }
 
+/* Section 5A: copy at most maxlines whole lines of a
+   rendered block into out. The stage is a small room:
+   a block the thinker maintains may be long, but only
+   its first lines stand beside the persona in the
+   conversation prompt. The block itself is untouched -
+   this only bounds what is served. A maxlines of 0
+   serves nothing. */
+static void BRAIN_STAGELINES(const char *block, int maxlines,
+                             char *out, size_t outsize)
+{
+  out[0] = '\0';
+  if(!block || maxlines <= 0 || outsize < 2)
+  {
+    return;
+  }
+  int lines = 0;
+  size_t used = 0;
+  const char *p = block;
+  while(*p && lines < maxlines)
+  {
+    const char *newline = strchr(p, '\n');
+    size_t length = newline ? (size_t)(newline - p) + 1 : strlen(p);
+    if(used + length >= outsize)
+    {
+      length = outsize - used - 1;
+    }
+    if(length == 0)
+    {
+      break;
+    }
+    memcpy(out + used, p, length);
+    used += length;
+    out[used] = '\0';
+    if(!newline)
+    {
+      break;
+    }
+    lines++;
+    p = newline + 1;
+  }
+  while(used > 0 && out[used - 1] == '\n')
+  {
+    out[--used] = '\0';
+  }
+}
+
 /* Assemble the prompt for one turn into v->genmessages:
    the system message (persona + the clone's own name + who
    it is talking with), the session history, and the new
    text. A snapshot: the worker thread reads it while the
-   main loop keeps living. */
+   main loop keeps living. Section 5A made the prompt the
+   stage: the persona (the identity card's seed) with
+   the cardfacts anchor facts directly under it, the
+   invars, at most stagemaxlines lines of the self block,
+   the world and goal renderings as before - and only the
+   last stagemaxturns turns of the history, however much
+   of it is loaded. Raw recalled experiences no longer
+   stand here at all: retrieval (section 5) still runs at
+   the turn's start and still logs and meters exactly as
+   before, but its customer is the thinker now, not the
+   conversation. */
 static void BRAIN_BUILDREQUEST(BRAIN *v, int index)
 {
   uint32_t speaker = v->speaker[index];
@@ -1814,9 +2007,11 @@ static void BRAIN_BUILDREQUEST(BRAIN *v, int index)
      text, and the copies also freeze the snapshot. */
   char clonename[128];
   char persona[1024];
+  char cardfacts[1024];
   char usertext[BRAIN_TEXTCAP];
   snprintf(clonename, sizeof(clonename), "%s", v->name);
   snprintf(persona, sizeof(persona), "%s", v->persona);
+  snprintf(cardfacts, sizeof(cardfacts), "%s", v->cardfacts);
   snprintf(usertext, sizeof(usertext), "%s", v->text[index]);
 
   int count = 0;
@@ -1829,13 +2024,70 @@ static void BRAIN_BUILDREQUEST(BRAIN *v, int index)
     used += (size_t)snprintf(system->content + used, sizeof(system->content) - used,
                              "%s\n", persona);
   }
+
+  /* Section 5A, the card's second half: the anchor facts
+     of the cardfacts config key, standing directly under
+     the persona under their own heading. They belong to
+     the stage itself, not to the self block, so
+     stagemaxlines never trims them; the thinker does not
+     write them - Dirk (or the panel) does, in the config.
+     Proven on Dirk's real Cortex, 2026-12-22: a card with
+     a few true anchor facts stopped the model inventing
+     the clone's own history (Brandon Cole told how Cole
+     Air began - the cancelled flight, the blackboard,
+     the sold seats - only once the facts stood here).
+     The heading is Brains' own; a value that already
+     opens with it is served as it stands. */
+  if(cardfacts[0])
+  {
+    const char *prefix = "What I know about myself: ";
+    size_t prefixlength = strlen(prefix);
+    size_t room = used < sizeof(system->content)
+                  ? sizeof(system->content) - used : 0;
+    int written = 0;
+    if(room > 1)
+    {
+      if(strncmp(cardfacts, prefix, prefixlength) == 0)
+      {
+        written = snprintf(system->content + used, room, "%s\n", cardfacts);
+      }
+      else
+      {
+        written = snprintf(system->content + used, room, "%s%s\n",
+                           prefix, cardfacts);
+      }
+    }
+    if(written < 0)
+    {
+      written = 0;
+    }
+    if((size_t)written >= room)
+    {
+      /* The facts did not fit whole in what is left of
+         the system message: what landed stays (snprintf
+         cut it cleanly at the buffer's end), the stage
+         goes on without the tail, and the warning sounds
+         once - the card is Dirk's to shorten, never a
+         reason to stop talking. */
+      used = sizeof(system->content) - 1;
+      if(!v->cardfactswarned)
+      {
+        v->cardfactswarned = TRUE;
+        E("brain: cardfacts is too long for the prompt; its tail was cut - shorten the cardfacts line in the config");
+      }
+    }
+    else
+    {
+      used += (size_t)written;
+    }
+  }
   if(clonename[0])
   {
     used += (size_t)snprintf(system->content + used, sizeof(system->content) - used,
                              "My name is %s.\n", clonename);
   }
   used += (size_t)snprintf(system->content + used, sizeof(system->content) - used,
-                           "I am in a real conversation with %s. I speak as myself, the way people talk together. I do not describe my surroundings or my feelings like a story; I am in this conversation, not narrating it.\nWhen the question is small, my answer is small and to the point, without filler. When a matter deserves more room, I take it, in my own way.", speakername);
+                           "I am in a real conversation with %s. I speak as myself, the way people talk together. I do not describe my surroundings or my feelings like a story; I am in this conversation, not narrating it.\nWhen the question is small, my answer is small and to the point, without filler. When a matter deserves more room, I take it, in my own way.\nI never write stage directions. Nothing I send stands between brackets or asterisks describing what I do; every word I send is a word I speak aloud.", speakername);
 
   /* V2 layer 2: the invars lines of design v2 section
      4.4 - the emotion/mood line and the body line, as
@@ -1855,11 +2107,20 @@ static void BRAIN_BUILDREQUEST(BRAIN *v, int index)
      the newest line of each volume of his story, the
      given life and the living one kept apart. The block
      was ferried from the think worker by BRAIN_THINKSTEP
-     and is empty while the self has nothing to say. */
+     and is empty while the self has nothing to say.
+     Section 5A: only the first stagemaxlines lines of
+     it stand on the stage - the identity card stays a
+     card, however much the self behind it has gathered. */
   if(v->selfblock[0])
   {
-    used += (size_t)snprintf(system->content + used, sizeof(system->content) - used,
-                             "\n%s", v->selfblock);
+    char stageblock[BRAIN_SELFCAP];
+    BRAIN_STAGELINES(v->selfblock, v->stagemaxlines,
+                     stageblock, sizeof(stageblock));
+    if(stageblock[0])
+    {
+      used += (size_t)snprintf(system->content + used, sizeof(system->content) - used,
+                               "\n%s", stageblock);
+    }
   }
 
   /* V2 layer 6: the world rendering of section 7.1, in
@@ -1890,19 +2151,29 @@ static void BRAIN_BUILDREQUEST(BRAIN *v, int index)
                              "\n%s", v->goalblock);
   }
 
-  /* V2 layer 3: this turn's recalled memories, each with
-     its provenance label (design v2 section 4.4: the
-     memories slot of the prompt, after the frame and the
-     invars, before the live history). The block was built
-     by BRAIN_RECALL at this turn's start and is empty when
-     nothing surfaced. */
-  if(v->recallblock[0])
-  {
-    snprintf(system->content + used, sizeof(system->content) - used,
-             "\n%s", v->recallblock);
-  }
+  /* V2 layer 3 rendered this turn's recalled memories
+     here until section 5A: the recall block is gone from
+     the conversation prompt. BRAIN_RECALL still ran at
+     this turn's start - it logs its scores and meters
+     its embedding as it always did, and the thinker
+     still works over the same store - but raw recalled
+     experiences, the clone's own earlier utterances
+     among them, are never served to the speaking self
+     again. That hall of mirrors is what the fragment
+     loops of 2026-12-22 fed on. */
 
-  for(int i = 0; i < v->historycount && count < CORTEX_MAXMESSAGES - 1; i++)
+  /* Section 5A: only the last stagemaxturns turns of the
+     history stand on the stage. The full history still
+     loaded at startup and still grows with every turn -
+     nothing is forgotten - but the conversation only
+     ever sees its newest turns, so a fragment an old
+     turn left behind cannot echo into today's prompt. */
+  int firstturn = v->historycount - v->stagemaxturns;
+  if(firstturn < 0)
+  {
+    firstturn = 0;
+  }
+  for(int i = firstturn; i < v->historycount && count < CORTEX_MAXMESSAGES - 1; i++)
   {
     char role[16];
     char name[128];
@@ -2346,9 +2617,11 @@ static void BRAIN_REPLY(BRAIN *v, int index)
      and generate on the worker thread. BRAIN_GENPUMP
      streams the sentences out and closes the turn. V2
      layer 3 first: hybrid retrieval at this same
-     prompt-assembly moment - BRAIN_RECALL fills the
-     recall block BRAIN_BUILDREQUEST renders into the
-     system message. */
+     prompt-assembly moment - BRAIN_RECALL still runs
+     (its scores are logged, its embedding metered), but
+     since section 5A its block is no longer rendered
+     into the conversation prompt; retrieval's customer
+     is the thinker now. */
   BRAIN_RECALL(v, index);
   BRAIN_BUILDREQUEST(v, index);
 
@@ -2366,12 +2639,18 @@ static void BRAIN_REPLY(BRAIN *v, int index)
   pthread_mutex_lock(&v->genlock);
   v->genqueuehead = 0;
   v->genqueuecount = 0;
+  v->gendropped = 0;
   v->genreply[0] = '\0';
   v->gendone = FALSE;
   v->genstatus = CORTEX_FAILED;
   v->genprompttokens = 0;
   v->genevaltokens = 0;
   pthread_mutex_unlock(&v->genlock);
+  /* Section 5A: every turn starts with a clean gate -
+     no hold, no judgement, its one regeneration unspent. */
+  v->genattempt = 0;
+  v->genheld = FALSE;
+  v->genholddecided = FALSE;
   v->genspeaker = speaker;
   v->genfinalat = BRAIN_NOW();
   v->genfirstat = 0;
@@ -2399,22 +2678,332 @@ static void BRAIN_REPLY(BRAIN *v, int index)
   }
 }
 
-/* The generation pump, run by BRAIN_TICK on the main loop:
-   send the worker thread's queued sentences as chat
-   packages, and when the generation has ended, close the
-   turn - endstream on success, the fallback sentence when
-   nothing could be generated, nothing at all after a
-   barge-in (Axon already cut the clone's voice; the turn
-   was interrupted, not finished). Latency is logged per
-   reply at the design section 8 boundaries Brains owns:
-   final text in, first sentence out, total. */
-static void BRAIN_GENPUMP(BRAIN *v)
+/* ---- Section 5A: the speech gate --------------------
+   The repeat check of section 5A.5, in its deterministic
+   form. The pathology it answers is the fragment loop:
+   Gandhi answering every question with the same two
+   words, Bram's answers collapsing into "Five. Three."
+   and "We walk." A full, fresh answer that happens to
+   share vocabulary with an earlier one is not the
+   disease, so the gate only judges fragment-scale
+   replies, by two rules over the clone's last three
+   replies of this session's history:
+
+   (a) verbatim fragment: the reply, normalised, is
+       exactly an earlier reply, and it is small - at
+       most 6 content words (a content word is a word
+       of 3 or more letters/digits after normalising);
+   (b) fragment-built: every sentence of the reply
+       holds at most 2 content words, the whole reply
+       at most 12, and at least two thirds of its
+       content words already stood in the last three
+       replies - a reply assembled out of his own
+       debris. (An ordinary short answer's sentences
+       run longer than 2 content words; Bram's debris
+       never did.)
+
+   Normalising is lowercasing and folding everything
+   that is not a letter or digit to a single space, so
+   "...Dust." and "dust" are the same word here.
+
+   The gate's streaming form: sentences normally go out
+   as they are generated, as they always did - a live
+   conversation keeps its pace and its barge-in. Only
+   when a reply's FIRST sentence is itself fragment-
+   scale and already stood as a sentence in a recent
+   reply is the whole reply held unsent until the
+   generation completes; then the finished text is
+   judged by the two rules above. A held reply that
+   fails is regenerated once, with the repeated text
+   named as forbidden in the prompt; a regeneration
+   that fails too is never spoken - the fallback
+   sentence closes the turn instead, and it, not the
+   repeat, is what the history and the memory keep. */
+
+#define BRAIN_GATELOOKBACK 3   /* the last replies the gate judges against */
+#define BRAIN_GATEWORDS 64     /* content words collected per text */
+
+static void BRAIN_NORMALIZE(const char *text, char *out, size_t outsize)
 {
-  if(!v->generating)
+  size_t used = 0;
+  BOOL space = TRUE;
+  for(const char *p = text; *p; p++)
   {
-    return;
+    unsigned char c = (unsigned char)*p;
+    if((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+    {
+      if(used + 1 < outsize)
+      {
+        out[used++] = (char)c;
+      }
+      space = FALSE;
+    }
+    else if(c >= 'A' && c <= 'Z')
+    {
+      if(used + 1 < outsize)
+      {
+        out[used++] = (char)(c - 'A' + 'a');
+      }
+      space = FALSE;
+    }
+    else if(!space)
+    {
+      if(used + 1 < outsize)
+      {
+        out[used++] = ' ';
+      }
+      space = TRUE;
+    }
+  }
+  while(used > 0 && out[used - 1] == ' ')
+  {
+    used--;
+  }
+  out[used] = '\0';
+}
+
+/* The content words of a normalised text: the words of
+   3 or more characters, in order, duplicates kept. */
+static int BRAIN_CONTENTWORDS(const char *normalized,
+                              char words[][32], int cap)
+{
+  int count = 0;
+  const char *p = normalized;
+  while(*p && count < cap)
+  {
+    while(*p == ' ')
+    {
+      p++;
+    }
+    if(!*p)
+    {
+      break;
+    }
+    const char *start = p;
+    while(*p && *p != ' ')
+    {
+      p++;
+    }
+    size_t length = (size_t)(p - start);
+    if(length >= 3)
+    {
+      if(length > 31)
+      {
+        length = 31;
+      }
+      memcpy(words[count], start, length);
+      words[count][length] = '\0';
+      count++;
+    }
+  }
+  return count;
+}
+
+static BOOL BRAIN_WORDIN(const char word[32], char words[][32], int count)
+{
+  for(int i = 0; i < count; i++)
+  {
+    if(strcmp(word, words[i]) == 0)
+    {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+/* The largest content-word count of any one sentence
+   of a raw text - rule (b)'s "every sentence is a
+   fragment" test. Sentences end at . ! or ?; words are
+   letter/digit runs, as in BRAIN_NORMALIZE. */
+static int BRAIN_SENTENCEPEAK(const char *raw)
+{
+  int peak = 0;
+  int current = 0;
+  int wordlength = 0;
+  for(const char *p = raw;; p++)
+  {
+    unsigned char c = (unsigned char)*p;
+    BOOL wordchar = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9');
+    if(wordchar)
+    {
+      wordlength++;
+    }
+    else
+    {
+      if(wordlength >= 3)
+      {
+        current++;
+      }
+      wordlength = 0;
+      if(c == '.' || c == '!' || c == '?' || c == '\0')
+      {
+        if(current > peak)
+        {
+          peak = current;
+        }
+        current = 0;
+      }
+      if(c == '\0')
+      {
+        break;
+      }
+    }
+  }
+  return peak;
+}
+
+/* The history slots of the clone's last replies, most
+   recent first. Returns how many were found. */
+static int BRAIN_LASTREPLIES(BRAIN *v, int slots[BRAIN_GATELOOKBACK])
+{
+  int found = 0;
+  for(int i = v->historycount - 1; i >= 0 && found < BRAIN_GATELOOKBACK; i--)
+  {
+    if(strcmp(v->historyrole[i], "assistant") == 0)
+    {
+      slots[found++] = i;
+    }
+  }
+  return found;
+}
+
+/* Is this finished reply a repeat, by the two rules in
+   the section header? On a match the earlier reply it
+   repeats is copied to matched. */
+static BOOL BRAIN_REPEATCHECK(BRAIN *v, const char *reply,
+                              char *matched, size_t matchedsize)
+{
+  char norm[BRAIN_REPLYCAP];
+  BRAIN_NORMALIZE(reply, norm, sizeof(norm));
+  if(!norm[0])
+  {
+    return FALSE;
+  }
+  int slots[BRAIN_GATELOOKBACK];
+  int replies = BRAIN_LASTREPLIES(v, slots);
+  if(replies == 0)
+  {
+    return FALSE;
+  }
+  char rwords[BRAIN_GATEWORDS][32];
+  int rcount = BRAIN_CONTENTWORDS(norm, rwords, BRAIN_GATEWORDS);
+
+  /* (a) a verbatim fragment of an earlier reply */
+  if(rcount >= 1 && rcount <= 6)
+  {
+    for(int k = 0; k < replies; k++)
+    {
+      char hnorm[BRAIN_TEXTCAP];
+      BRAIN_NORMALIZE(v->historytext[slots[k]], hnorm, sizeof(hnorm));
+      if(strcmp(norm, hnorm) == 0)
+      {
+        snprintf(matched, matchedsize, "%s", v->historytext[slots[k]]);
+        return TRUE;
+      }
+    }
   }
 
+  /* (b) a reply built of fragments, its words mostly
+     already spoken in the last replies */
+  if(rcount >= 2 && rcount <= 12 &&
+     BRAIN_SENTENCEPEAK(reply) <= 2)
+  {
+    char unionwords[BRAIN_GATEWORDS][32];
+    int unioncount = 0;
+    for(int k = 0; k < replies; k++)
+    {
+      char hnorm[BRAIN_TEXTCAP];
+      BRAIN_NORMALIZE(v->historytext[slots[k]], hnorm, sizeof(hnorm));
+      char hwords[BRAIN_GATEWORDS][32];
+      int hcount = BRAIN_CONTENTWORDS(hnorm, hwords, BRAIN_GATEWORDS);
+      for(int i = 0; i < hcount && unioncount < BRAIN_GATEWORDS; i++)
+      {
+        if(!BRAIN_WORDIN(hwords[i], unionwords, unioncount))
+        {
+          /* hwords entries are always NUL-terminated
+             within their 32 bytes (BRAIN_CONTENTWORDS
+             caps them at 31), so a flat copy is exact. */
+          memcpy(unionwords[unioncount], hwords[i], 32);
+          unioncount++;
+        }
+      }
+    }
+    int shared = 0;
+    for(int i = 0; i < rcount; i++)
+    {
+      if(BRAIN_WORDIN(rwords[i], unionwords, unioncount))
+      {
+        shared++;
+      }
+    }
+    if(shared >= 2 && shared * 3 >= rcount * 2)
+    {
+      snprintf(matched, matchedsize, "%s", v->historytext[slots[0]]);
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+/* The hold judgement on a reply's first sentence: the
+   sentence is fragment-scale (at most 6 content words)
+   and its normalised form already stood as a sentence
+   in one of the last replies. Such a reply is held
+   unsent until it is finished and judged whole. */
+static BOOL BRAIN_FIRSTSUSPECT(BRAIN *v, const char *sentence)
+{
+  char snorm[BRAIN_SENTENCECAP];
+  BRAIN_NORMALIZE(sentence, snorm, sizeof(snorm));
+  if(!snorm[0])
+  {
+    return FALSE;
+  }
+  char swords[BRAIN_GATEWORDS][32];
+  int scount = BRAIN_CONTENTWORDS(snorm, swords, BRAIN_GATEWORDS);
+  if(scount < 1 || scount > 6)
+  {
+    return FALSE;
+  }
+  int slots[BRAIN_GATELOOKBACK];
+  int replies = BRAIN_LASTREPLIES(v, slots);
+  for(int k = 0; k < replies; k++)
+  {
+    /* Walk the earlier reply sentence by sentence. */
+    const char *p = v->historytext[slots[k]];
+    while(*p)
+    {
+      const char *end = p;
+      while(*end && *end != '.' && *end != '!' && *end != '?')
+      {
+        end++;
+      }
+      char piece[BRAIN_SENTENCECAP];
+      size_t length = (size_t)(end - p);
+      if(length >= sizeof(piece))
+      {
+        length = sizeof(piece) - 1;
+      }
+      memcpy(piece, p, length);
+      piece[length] = '\0';
+      char pnorm[BRAIN_SENTENCECAP];
+      BRAIN_NORMALIZE(piece, pnorm, sizeof(pnorm));
+      if(pnorm[0] && strcmp(snorm, pnorm) == 0)
+      {
+        return TRUE;
+      }
+      p = *end ? end + 1 : end;
+    }
+  }
+  return FALSE;
+}
+
+/* Send the generation queue's held sentences to Axon,
+   in order. The first one out opens the clone's floor
+   claim and starts the latency clock, exactly as the
+   streaming drain always did. */
+static void BRAIN_GENFLUSH(BRAIN *v)
+{
   for(;;)
   {
     char sentence[BRAIN_SENTENCECAP];
@@ -2441,11 +3030,58 @@ static void BRAIN_GENPUMP(BRAIN *v)
     }
     v->gensentences++;
   }
+}
 
+/* The generation pump, run by BRAIN_TICK on the main loop:
+   send the worker thread's queued sentences as chat
+   packages, and when the generation has ended, close the
+   turn - endstream on success, the fallback sentence when
+   nothing could be generated, nothing at all after a
+   barge-in (Axon already cut the clone's voice; the turn
+   was interrupted, not finished). Latency is logged per
+   reply at the design section 8 boundaries Brains owns:
+   final text in, first sentence out, total. Section 5A's
+   speech gate sits in this pump: a reply whose first
+   sentence repeats a recent one is held unsent until it
+   is finished, judged whole by BRAIN_REPEATCHECK, and -
+   on a repeat - regenerated once or replaced by the
+   fallback sentence, so the repeated text itself never
+   reaches the listener, the history or the memory. */
+static void BRAIN_GENPUMP(BRAIN *v)
+{
+  if(!v->generating)
+  {
+    return;
+  }
+
+  /* The hold judgement, made once, the moment the first
+     sentence exists - or, for a generation faster than
+     the pump's tick, on the completed queue before
+     anything of it has been flushed. */
   pthread_mutex_lock(&v->genlock);
   BOOL done = v->gendone;
-  int status = v->genstatus;
+  if(!v->genholddecided && v->genqueuecount > 0)
+  {
+    char first[BRAIN_SENTENCECAP];
+    snprintf(first, sizeof(first), "%s", v->genqueue[v->genqueuehead]);
+    pthread_mutex_unlock(&v->genlock);
+    v->genheld = BRAIN_FIRSTSUSPECT(v, first);
+    v->genholddecided = TRUE;
+    pthread_mutex_lock(&v->genlock);
+    done = v->gendone;
+  }
+  BOOL held = v->genheld;
   pthread_mutex_unlock(&v->genlock);
+  if(!done && held)
+  {
+    /* The gate holds the whole reply until it is
+       finished; nothing of it is spoken yet. */
+    return;
+  }
+  if(!done || !held)
+  {
+    BRAIN_GENFLUSH(v);
+  }
   if(!done)
   {
     return;
@@ -2455,22 +3091,38 @@ static void BRAIN_GENPUMP(BRAIN *v)
   v->generating = FALSE;
   v->gendone = FALSE;
 
+  pthread_mutex_lock(&v->genlock);
+  int status = v->genstatus;
+  int dropped = v->gendropped;
+  int heldcount = v->genqueuecount;
+  pthread_mutex_unlock(&v->genlock);
+
   double now = BRAIN_NOW();
   int totalms = (int)((now - v->genfinalat) * 1000.0);
-  int firstms = v->genfirstat > 0 ? (int)((v->genfirstat - v->genfinalat) * 1000.0) : -1;
 
   FLOOR_OWNEND(v->floor);
+  if(dropped > 0 && v->gensentences > 0)
+  {
+    /* Part of the reply was stage directions; what was
+       spoken went out clean, and the history and memory
+       hold only the spoken part. */
+    E("brain: dropped %d stage-direction sentence(s) from the reply to participant %u",
+      dropped, v->genspeaker);
+  }
   if(status == CORTEX_ABORTED)
   {
     /* Sentences already sent were delivered, and delivered
        work is metered (design section 11.3); the partial
        reply itself stays out of the history, as step 2
-       settled. When the abort cut the stream before its
-       final object there are no token counts, and
-       BRAIN_METERREPLY logs that instead of guessing. A
-       promise in the delivered part is not scanned: the
-       reply was cut off, its sentences were never the
-       completed act the promise scan judges. */
+       settled. A held reply was never sent at all: its
+       sentences die with the queue, unmetered, exactly
+       as an unsaid thought should. When the abort cut
+       the stream before its final object there are no
+       token counts, and BRAIN_METERREPLY logs that
+       instead of guessing. A promise in the delivered
+       part is not scanned: the reply was cut off, its
+       sentences were never the completed act the promise
+       scan judges. */
     if(v->gensentences > 0)
     {
       BRAIN_METERREPLY(v);
@@ -2479,6 +3131,106 @@ static void BRAIN_GENPUMP(BRAIN *v)
       v->genspeaker, v->gensentences, totalms);
     return;
   }
+
+  if(held && status != CORTEX_OK)
+  {
+    /* A held reply whose generation failed midway: its
+       queued sentences were never sent and never will
+       be - the turn closes with the fallback sentence
+       below, as a generation that produced nothing. */
+    pthread_mutex_lock(&v->genlock);
+    v->genqueuehead = 0;
+    v->genqueuecount = 0;
+    heldcount = 0;
+    pthread_mutex_unlock(&v->genlock);
+  }
+
+  if(held && status == CORTEX_OK && heldcount > 0)
+  {
+    /* The gate judges the finished reply whole. */
+    char matched[BRAIN_TEXTCAP];
+    if(BRAIN_REPEATCHECK(v, v->genreply, matched, sizeof(matched)))
+    {
+      if(v->genattempt == 0)
+      {
+        /* Regenerate once, with the repeated text named
+           as forbidden in the system message the worker
+           thread will read. */
+        E("brain: reply held: repeat of earlier reply (\"%s\"); "
+          "regenerating once with the repeated text forbidden",
+          matched);
+        CORTEXMESSAGE *system = &v->genmessages[0];
+        size_t used = strlen(system->content);
+        if(used < sizeof(system->content) - 1)
+        {
+          snprintf(system->content + used, sizeof(system->content) - used,
+                   "\nYou already said: \"%.*s\" Do not repeat it; "
+                   "answer the question in your own words.",
+                   160, matched);
+        }
+        pthread_mutex_lock(&v->genlock);
+        v->genqueuehead = 0;
+        v->genqueuecount = 0;
+        v->gendropped = 0;
+        v->genreply[0] = '\0';
+        v->gendone = FALSE;
+        v->genstatus = CORTEX_FAILED;
+        v->genprompttokens = 0;
+        v->genevaltokens = 0;
+        pthread_mutex_unlock(&v->genlock);
+        v->genattempt = 1;
+        v->genheld = FALSE;
+        v->genholddecided = FALSE;
+        v->genfirstat = 0;
+        v->gensentences = 0;
+        v->genfinalat = BRAIN_NOW();
+        CORTEX_ABORT(v->cortex, FALSE);
+        v->generating = TRUE;
+        if(pthread_create(&v->genthread, NULL, BRAIN_GENTHREAD, v) != 0)
+        {
+          v->generating = FALSE;
+          E("brain: could not start the regeneration thread; answering with the fallback text");
+          int textlen = (int)strlen(v->fallbacktext);
+          BRAIN_SENDPACKAGE(v, BUSPACKAGEMT_CHAT, v->fallbacktext, (uint32_t)textlen);
+          BRAIN_SENDPACKAGE(v, BUSPACKAGEMT_ENDSTREAM, NULL, 0);
+          BRAIN_HISTORYADD(v, "assistant", "", v->fallbacktext);
+          BRAIN_PERSISTASSISTANT(v, v->fallbacktext);
+          BRAIN_VISITREPLY(v, v->genspeaker, v->fallbacktext);
+          BRAIN_TOUCHPERSON(v, v->genspeaker);
+        }
+        return;
+      }
+      /* The regeneration repeated it too: the repeated
+         text is never spoken and never stored - the
+         fallback sentence closes the turn and is what
+         the history and the memory keep. */
+      E("brain: reply held: repeat of earlier reply (\"%s\"); "
+        "the regeneration repeated it too - fallback text sent",
+        matched);
+      pthread_mutex_lock(&v->genlock);
+      v->genqueuehead = 0;
+      v->genqueuecount = 0;
+      pthread_mutex_unlock(&v->genlock);
+      int textlen = (int)strlen(v->fallbacktext);
+      BRAIN_SENDPACKAGE(v, BUSPACKAGEMT_CHAT, v->fallbacktext, (uint32_t)textlen);
+      BRAIN_SENDPACKAGE(v, BUSPACKAGEMT_ENDSTREAM, NULL, 0);
+      BRAIN_HISTORYADD(v, "assistant", "", v->fallbacktext);
+      BRAIN_PERSISTASSISTANT(v, v->fallbacktext);
+      BRAIN_VISITREPLY(v, v->genspeaker, v->fallbacktext);
+      BRAIN_TOUCHPERSON(v, v->genspeaker);
+      return;
+    }
+    /* The gate passes the held reply: speak it now, as
+       it was queued. */
+    BRAIN_GENFLUSH(v);
+    if(dropped > 0)
+    {
+      E("brain: dropped %d stage-direction sentence(s) from the reply to participant %u",
+        dropped, v->genspeaker);
+    }
+  }
+
+  int firstms = v->genfirstat > 0 ? (int)((v->genfirstat - v->genfinalat) * 1000.0) : -1;
 
   if(status != CORTEX_OK || v->gensentences == 0)
   {
@@ -2494,8 +3246,21 @@ static void BRAIN_GENPUMP(BRAIN *v)
       BRAIN_PERSISTASSISTANT(v, v->fallbacktext);
       BRAIN_VISITREPLY(v, v->genspeaker, v->fallbacktext);
       BRAIN_TOUCHPERSON(v, v->genspeaker);
-      E("brain: llm reply to participant %u failed; fallback text sent (total %d ms)",
-        v->genspeaker, totalms);
+      if(status == CORTEX_OK && dropped > 0)
+      {
+        /* The generation itself worked; the reply guard
+           took every sentence out because the whole reply
+           was stage directions. The fallback sentence is
+           what the listener hears, as with a failed
+           generation - never the narration itself. */
+        E("brain: reply dropped: only stage directions (participant %u); fallback text sent (total %d ms)",
+          v->genspeaker, totalms);
+      }
+      else
+      {
+        E("brain: llm reply to participant %u failed; fallback text sent (total %d ms)",
+          v->genspeaker, totalms);
+      }
     }
     else
     {
@@ -3249,6 +4014,7 @@ BRAIN *BRAIN_CREATE(CONFIG *config)
   snprintf(v->cortexapikey, sizeof(v->cortexapikey), "%s", config->cortexapikey);
   snprintf(v->llmmodel, sizeof(v->llmmodel), "%s", config->llmmodel);
   snprintf(v->persona, sizeof(v->persona), "%s", config->persona);
+  snprintf(v->cardfacts, sizeof(v->cardfacts), "%s", config->cardfacts);
   snprintf(v->fallbacktext, sizeof(v->fallbacktext), "%s", config->fallbacktext);
   snprintf(v->llmroute, sizeof(v->llmroute), "%s", config->llmroute);
   snprintf(v->biographypath, sizeof(v->biographypath), "%s", config->biographypath);
@@ -3262,6 +4028,8 @@ BRAIN *BRAIN_CREATE(CONFIG *config)
   snprintf(v->embedmodel, sizeof(v->embedmodel), "%s", config->embedmodel);
   v->recallcandidates = config->recallcandidates;
   v->recalltop = config->recalltop;
+  v->stagemaxturns = config->stagemaxturns;
+  v->stagemaxlines = config->stagemaxlines;
   snprintf(v->thinkmodel, sizeof(v->thinkmodel), "%s", config->thinkmodel);
   v->thinktickseconds = config->thinktickseconds;
   v->thinkidleseconds = config->thinkidleseconds;

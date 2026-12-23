@@ -18,15 +18,20 @@ Checks (the layer's contract):
   (2) in a later conversation (after a restart, with the
       visit's first turn out of the 10-turn history window)
       an unrelated cue recalls nothing, and a related cue
-      recalls the experience - the mock's captured prompt
-      carries the visit's key word in the recall block;
+      recalls the experience - proven in the recall log's
+      scores, as the layer always logged them. Since
+      section 5A the recalled text itself no longer
+      enters the conversation prompt (retrieval's
+      customer is the thinker now), and the check asserts
+      its absence there too;
   (3) emotion match matters: two experiences with similar
       text but different emotion snapshots (a friendly
       visit vs a barged-into one), and in a later
       conversation whose live feeling matches the first
-      snapshot, the first ranks first in the prompt and
-      its emotion component is 1.00 against the other's
-      lower value (the states between the visits are reset
+      snapshot, the first ranks first in the recall log's
+      order and its emotion component is 1.00 against the
+      other's lower value (the states between the visits
+      are reset
       through the state table as fixture surgery, so each
       snapshot is driven purely by that visit's appraisals);
   (4) every embedding call lands at the API exactly once
@@ -429,12 +434,15 @@ def main():
         logtext = read_file(log2)
         m = re.search(r"recall: experience 1 score ([\d.]+) \(vector ([\d.]+), "
                       r"emotion ([\d.]+), keyword ([\d.]+)", logtext)
-        report("(2) a related cue recalls the Sunday visit: the prompt's "
-               "recall block carries the marker word, with provenance",
+        report("(2) a related cue recalls the Sunday visit (the log "
+               "scores it, with its five components) - and since "
+               "section 5A the raw recall no longer stands in the "
+               "conversation prompt: no recall block, no marker "
+               "word, retrieval's customer is the thinker now",
                chats == SENTENCES and "recall: 1 memory surfaced" in logtext
-               and "Things I remember that may matter now:" in system
-               and "(my own life, lived," in system
-               and "perenboom" in system and m is not None,
+               and "Things I remember that may matter now:" not in system
+               and "(my own life, lived," not in system
+               and "perenboom" not in system and m is not None,
                f"score={m.group(1) if m else '?'} vector={m.group(2) if m else '?'} "
                f"keyword={m.group(4) if m else '?'}")
         dumpcounts = embed_dump_counts(embeddump)
@@ -548,11 +556,11 @@ def main():
             m = re.search(r"emotion ([\d.]+)", ln)
             emo.append(float(m.group(1)) if m else -1.0)
         report("(3) emotion match ranks: the anticipation experience "
-               "precedes the surprise one in the prompt, its emotion "
-               "component 1.00 against a lower one",
-               chats == SENTENCES and "appeltaart" in system
-               and "pruimentaart" in system
-               and system.index("appeltaart") < system.index("pruimentaart")
+               "precedes the surprise one in the recall log's order, "
+               "its emotion component 1.00 against a lower one - and "
+               "neither stands raw in the prompt (section 5A)",
+               chats == SENTENCES and "appeltaart" not in system
+               and "pruimentaart" not in system
                and len(emo) == 2 and emo[0] == 1.0 and emo[1] < 1.0,
                f"emotion components of the last two recall lines: {emo}")
         henk.close()
@@ -599,10 +607,12 @@ def main():
                       r"emotion [\d.]+, keyword ([\d.]+)", logtext)
         emb_after = len(api_embedding_units(cid))
         report("(5) the vectorless experience is still recalled by keyword "
-               "(vector component 0.00), and no embedding report was made",
+               "(vector component 0.00, proven in the recall log), no "
+               "embedding report was made - and the recalled text does "
+               "not enter the conversation prompt (section 5A)",
                arrived and chats == SENTENCES
-               and "Things I remember that may matter now:" in system
-               and "vensterbank" in system and m is not None
+               and "Things I remember that may matter now:" not in system
+               and "vensterbank" not in system and m is not None
                and emb_after == emb_before,
                f"keyword={m.group(1) if m else '?'} emb {emb_before}->{emb_after}")
         henk.close()

@@ -22,6 +22,12 @@ Implements the two Cortex surfaces the tests exercise:
         slow (the last user text contains "traag"): a first
                 sentence, a 6-second pause, a second
                 sentence - the barge-in window.
+        The narration suite's shapes are keyed on
+        "toneel..." words in the last user text: replies
+        in stage directions (a whole parenthesised reply,
+        leading bracket or asterisk segments, a stage
+        sentence between spoken ones, brackets inside a
+        spoken sentence), for the reply guard's checks.
       The final (done) object carries Ollama's token counts
       (prompt_eval_count 11, eval_count 7), as the real
       Ollama does - step 3's metering units come from
@@ -707,6 +713,97 @@ class Handler(BaseHTTPRequestHandler):
             if step4tokens is not None:
                 try:
                     for token in step4tokens:
+                        emit(token)
+                        time.sleep(0.05)
+                    emit("", done=True)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
+
+            # The stage suite's repeat-gate shapes (section
+            # 5A), keyed on "herhaal" in the last user text:
+            # the model's answer is one short sentence, "De
+            # maan schijnt over de velden." A question
+            # holding "herhaalblijf" gets "De zon komt op
+            # achter de heuvels." instead - and keeps
+            # getting it even when the gate's regeneration
+            # request names that text as forbidden (the
+            # system message then holds "You already
+            # said:"), so the suite can watch a persistent
+            # repeat end in the fallback sentence. A plain
+            # "herhaal" question whose request carries the
+            # ban gets the zon sentence as its corrected
+            # answer.
+            if "herhaal" in lowered:
+                if "herhaalblijf" in lowered:
+                    repeattokens = ["De zon komt ", "op achter de heu",
+                                    "vels."]
+                elif "you already said" in system.lower():
+                    repeattokens = ["De zon komt ", "op achter de heu",
+                                    "vels."]
+                else:
+                    repeattokens = ["De maan schijnt ", "over de vel",
+                                    "den."]
+                try:
+                    for token in repeattokens:
+                        emit(token)
+                        time.sleep(0.05)
+                    emit("", done=True)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
+
+            # The narration suite's conversation shapes, keyed
+            # on words no other suite's texts contain: the
+            # model's answers in stage directions, which the
+            # reply guard in Brains must keep from the
+            # listener. Tokenised awkwardly like the normal
+            # answer, so the sentence splitter is what shapes
+            # the sentences, not the token boundaries:
+            # - "toneelalles": the whole reply is one
+            #   parenthesised stage direction (Gandhi's real
+            #   sentence, name included);
+            # - "toneelbegin": a leading parenthetical
+            #   segment in the same sentence as spoken text;
+            # - "toneelleiding": a stage sentence of its own,
+            #   then spoken text;
+            # - "toneelster": a leading asterisk segment in
+            #   the same sentence as spoken text;
+            # - "toneelmidden": a stage sentence between two
+            #   spoken sentences;
+            # - "toneelhaakjes": brackets inside a spoken
+            #   sentence - the clone's own words, kept whole.
+            narrationtokens = None
+            if "toneelalles" in lowered:
+                narrationtokens = [
+                    "(I sit up straight, my eyes lock",
+                    "ing onto Marlon Dimaunahan's, and I speak "
+                    "in a nor",
+                    "mal, conversational tone)"]
+            elif "toneelbegin" in lowered:
+                narrationtokens = ["(Smiling war",
+                                   "mly) Truth is what ",
+                                   "I live by."]
+            elif "toneelleiding" in lowered:
+                narrationtokens = ["(He sits up straight ",
+                                   "and smiles.) Truth is ",
+                                   "what I live by."]
+            elif "toneelster" in lowered:
+                narrationtokens = ["*waves slo",
+                                   "wly* Good to ",
+                                   "see you."]
+            elif "toneelmidden" in lowered:
+                narrationtokens = ["Truth is my ",
+                                   "god. (He pauses and looks ",
+                                   "out of the window.) Truth ",
+                                   "is my guide."]
+            elif "toneelhaakjes" in lowered:
+                narrationtokens = ["Truth (satya",
+                                   "graha) is what I ",
+                                   "live by."]
+            if narrationtokens is not None:
+                try:
+                    for token in narrationtokens:
                         emit(token)
                         time.sleep(0.05)
                     emit("", done=True)

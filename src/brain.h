@@ -210,6 +210,14 @@ typedef struct {
     char cortexapikey[512];
     char llmmodel[128];
     char persona[1024];
+    char cardfacts[1024]; /* section 5A: the identity card's
+                             anchor facts (config cardfacts),
+                             served in the system message
+                             directly under the persona, under
+                             the heading "What I know about
+                             myself: "; empty = no facts line */
+    BOOL cardfactswarned; /* the cardfacts-too-long warning
+                             was logged (once, not per turn) */
     char fallbacktext[512];
     char llmroute[64];
     char biographypath[512]; /* v2 layer 8: where a biography
@@ -272,6 +280,16 @@ typedef struct {
     double genfinalat;   /* when the final text was taken as the turn */
     double genfirstat;   /* when the first sentence went out, 0 while none */
     int gensentences;    /* sentences actually sent for this turn */
+    int gendropped;      /* sentences the reply guard dropped this turn (stage directions) */
+    /* section 5A: the speech gate's state for this turn -
+       genattempt counts the gate's one regeneration,
+       genheld says the gate is holding this reply's
+       sentences unsent until the generation is complete
+       (its first sentence already stood in a recent reply),
+       genholddecided says that judgement has been made. */
+    int genattempt;
+    BOOL genheld;
+    BOOL genholddecided;
     pthread_mutex_t genlock;
     char genqueue[BRAIN_MAXQUEUESENTENCES][BRAIN_SENTENCECAP];
     int genqueuehead;
@@ -325,6 +343,12 @@ typedef struct {
     char embedmodel[128];
     int recallcandidates;
     int recalltop;
+    /* section 5A: the stage's bounds (copied from the
+       config) - how many of the last history turns the
+       conversation prompt may hold, and how many lines
+       of the self block may stand beside the persona. */
+    int stagemaxturns;
+    int stagemaxlines;
     double recallweights[5];
     float embedvector[CORTEX_EMBEDCAP]; /* embedding scratch, main thread only */
     char recallblock[BRAIN_RECALLCAP];  /* this turn's rendered recalls */
