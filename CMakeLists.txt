@@ -20,9 +20,11 @@ find_path(CJSON_INCLUDE_DIR NAMES cjson/cJSON.h REQUIRED)
 # (libmariadb client) and is encrypted with OpenSSL's EVP
 # AES-256-GCM (libcrypto).
 find_library(MARIADB_LIBRARY NAMES mariadb mariadbclient REQUIRED)
-find_library(CRYPTO_LIBRARY NAMES crypto REQUIRED)
 find_path(MARIADB_INCLUDE_DIR NAMES mysql.h
   PATHS /usr/include/mariadb /usr/local/include/mariadb /usr/include/mysql /usr/include)
+find_library(SSL_LIB NAMES ssl REQUIRED)
+find_library(CRYPTO_LIB NAMES crypto REQUIRED)
+find_library(NGHTTP2_LIB NAMES nghttp2)
 
 add_executable(brains
   src/main.c
@@ -56,8 +58,9 @@ target_link_libraries(brains PRIVATE
   ${CJSON_LIBRARY}
   ${CURL_LIBRARY}
   ${MARIADB_LIBRARY}
-  ${CRYPTO_LIBRARY}
+  ${NGHTTP2_LIB} ${SSL_LIB} ${CRYPTO_LIB}
   m
+  z
 )
 
 if(BRAINS_ASAN)
