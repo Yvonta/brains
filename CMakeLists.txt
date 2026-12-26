@@ -58,10 +58,16 @@ target_link_libraries(brains PRIVATE
   ${CJSON_LIBRARY}
   ${CURL_LIBRARY}
   ${MARIADB_LIBRARY}
-  ${NGHTTP2_LIB} ${SSL_LIB} ${CRYPTO_LIB}
+  ${SSL_LIB} ${CRYPTO_LIB}
   m
   z
 )
+# nghttp2 only when found: a NOTFOUND variable on the link
+# line is a hard CMake error on machines without the
+# nghttp2 dev library (adaptation of Dirk's fix, 2026-12-26).
+if(NGHTTP2_LIB)
+  target_link_libraries(brains PRIVATE ${NGHTTP2_LIB})
+endif()
 
 if(BRAINS_ASAN)
   target_compile_options(brains PRIVATE -fsanitize=address,undefined -g)

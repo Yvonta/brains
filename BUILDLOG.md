@@ -4002,3 +4002,20 @@ motivates the key ran against the real Cortex but
 through hand-built prompts, not through Brains; the
 stage suite proves the serving mechanism against the
 mock, never its effect on a real model.
+
+## 2026-12-26 - Dirk's static-libcurl link fix adopted
+The CMakeLists.txt in Yvonta/brains carries Dirk's own
+fix for the static-libcurl link failure (extra finds
+for ssl, crypto (as CRYPTO_LIB) and nghttp2, plus
+nghttp2/ssl/crypto and z on the link line; his commit
+"z"). That version is adopted here verbatim, replacing
+a pkg-config-pattern edit made the same day before his
+repo was checked - his fixes must not be overwritten by
+delivered trees again. Also adopted from his repo:
+.gitignore and LICENSE.
+  One adaptation was needed: his NGHTTP2_LIB find has no
+  REQUIRED, so on a machine without the nghttp2 dev
+  library the variable stays NOTFOUND and putting it on
+  the link line is a hard CMake error (hit on the build
+  VM). It is now linked only when found; on Dirk's
+  machine, where it is found, the link line is unchanged.
